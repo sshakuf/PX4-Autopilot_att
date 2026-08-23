@@ -17,32 +17,66 @@ over HTTP/SSE to any browser, talking MAVLink 2 to the vehicle over UDP
 details). This project ports that experience to a native app rather than
 a browser tab.
 
-## Feasibility findings (why not MAVSDK)
+## Feasibility findings (why not MAVSDK, why not stock mavgen)
 
-Investigated before committing to an approach:
+Investigated before committing to an approach; MAVSDK was evaluated twice
+(once up front, once after the `mavgen_swift` limitation below was found) —
+both times it lost:
 
 - **MAVSDK-Swift** (official, gRPC client wrapping an embedded `mavsdk_server`
-  C++ binary) has iOS example apps, but native macOS support is unclear — the
-  only macOS-related discussion found was about running the iOS build under
-  Catalyst compatibility mode, not a native Mac target. Given the Mac is a
-  required target, this is a real risk, not a nice-to-have.
-- The custom `DEBUG_FLOAT_ARRAY`-based IRCAM telemetry this project depends on
-  needs raw-message access. MAVSDK's `MavlinkPassthrough` plugin covers that
-  today but is being deprecated in MAVSDK v4 in favor of `MavlinkDirect`,
-  whose Swift-binding support is unclear.
-- **Flutter + `dart_mavlink`**: `dart_mavlink` is not published on pub.dev
-  (git-submodule only) and is thinly maintained. Since the target is
-  iPhone/iPad/Mac only, Flutter's main advantage (cross-OS beyond Apple)
-  doesn't apply, while its MAVLink story is no more mature than the option
-  below.
-- **Decision: pure-Swift MAVLink codec.** MAVLink's own code generator
-  (`pymavlink/generator/mavgen_swift.py`, official, in the ArduPilot/mavlink
-  tree) emits a plain Swift MAVLink v1/v2 codec (framing, CRC, message
-  structs) directly from the standard `common.xml` dialect — the same dialect
-  `mav_link.py` uses today. `DEBUG_FLOAT_ARRAY` (id 350, carrying IRCAM) is a
-  standard message in `common.xml`, so no custom dialect XML is needed. No
-  embedded server, no gRPC, no plugin-surface gaps — full control over
-  parsing, same as the existing Python implementation.
+  C++ binary): `Package.swift` does declare `macOS(.v10_15)` support for the
+  Swift client code, but the only prebuilt server binary it ships,
+  `mavsdk_server.xcframework`, has no macOS slice — confirmed by
+  [mavlink/MAVSDK-Swift#190](https://github.com/mavlink/MAVSDK-Swift/issues/190)
+  ("no library for this platform was found"). Running on Mac would mean
+  cross-compiling the C++ MAVSDK core + gRPC C++ from source — a separate,
+  non-Swift build project. The repo is also dormant (last commit/release
+  October 2023, pinned to old `grpc-swift`/`RxSwift`, `swift-tools-version`
+  5.4), and its custom/raw-message story is unproven for our needs: an open,
+  unanswered issue asks about listening to a raw `NAMED_VALUE_INT`-class
+  message (same category as our `DEBUG_FLOAT_ARRAY` IRCAM need), and another
+  open issue reports `setParamInt` not working at all — directly relevant
+  since several `DF_*` params are integer-typed.
+- **Flutter + `dart_mavlink`**: not published on pub.dev (git-submodule only),
+  thinly maintained. Since the target is iPhone/iPad/Mac only, Flutter's main
+  advantage (cross-OS beyond Apple) doesn't apply, while its MAVLink story is
+  no more mature than the Swift option.
+- **Pure-Swift MAVLink codec via `mavgen_swift.py`** (MAVLink's official code
+  generator, in the ArduPilot/pymavlink tree): generates a Swift struct per
+  message (field offsets, `pack()`/`init(data:)`) from the standard
+  `common.xml` dialect — the same dialect `mav_link.py` uses today, so
+  `DEBUG_FLOAT_ARRAY` (id 350, carrying IRCAM) needs no custom dialect XML.
+  **However, the generator's shared runtime (`Packet`/parser/`Message`
+  protocol) is MAVLink v1-only**: message IDs are typed `UInt8` (max 255) and
+  framing uses the v1 `0xFE` start byte with no v2 header. Confirmed by
+  compiling the full generated output: `error: integer literal '375'
+  overflows when stored into 'UInt8'` — `DEBUG_FLOAT_ARRAY` (350) cannot be
+  represented at all. This is the same "MAVLINK20 must be set before import"
+  constraint `mav_link.py` documents for `pymavlink`, just baked into this
+  generator's runtime instead of being an env var.
+
+**Decision:** use `mavgen_swift.py` for the per-message struct
+files only (field packing is version-agnostic and otherwise correct), and
+replace/extend around its limitations by hand:
+
+1. Generate the full output once, but vendor only the ~20 message structs
+   this project actually needs (the same set `mav_link.py` handles today —
+   see the Data Flow section), not all 205.
+2. Mechanically patch each vendored file's `id = UInt8(N)` → `id = UInt32(N)`.
+3. Hand-write the actual MAVLink 2 wire framer (`Packet`/parser/`Checksum`) —
+   `0xFD` magic, 24-bit little-endian message ID, X.25 CRC-16 with
+   per-message `CRC_EXTRA` — replacing the generator's v1-only runtime. This
+   is the well-documented MAVLink 2 serialization format
+   (mavlink.io/en/guide/serialization.html), the same format `pymavlink`
+   already implements for `mav_link.py`.
+4. Hand-write small `messageIdToClass`/`crcExtra` lookup tables (`UInt32`
+   keyed) for just the curated message set, instead of using the generator's
+   205-entry (and now known-broken) versions.
+
+No embedded server, no gRPC, no plugin-surface gaps, full control over
+parsing — more hand-written code than "just run mavgen," but well-scoped:
+the same shape of work as porting `mav_link.py`, with the tedious per-message
+byte-offset boilerplate still generated instead of hand-typed.
 
 ## Architecture
 
@@ -50,8 +84,10 @@ Three layers, mirroring the webui's own split (`mav_link.py` owns the
 protocol, `server.py`/`app.js` own presentation):
 
 1. **`MAVLinkCodec`** (Swift package, no UI/network dependencies) — the wire
-   format only: MAVLink v2 framing, CRC, generated message structs. Generated
-   by `mavgen_swift.py` from `common.xml`. Pure, unit-testable logic.
+   format only: hand-written MAVLink v2 framing + CRC (`mavgen_swift.py`'s
+   runtime is v1-only, see Feasibility findings), plus a curated set of
+   message structs generated by `mavgen_swift.py` from `common.xml` and
+   patched to `UInt32` message IDs. Pure, unit-testable logic.
 2. **`DroneLink`** (Swift package, depends on `MAVLinkCodec` + Apple's
    `Network.framework`) — a direct port of `mav_link.py`'s responsibilities.
    Owns the UDP listener, sends the GCS heartbeat and periodic stream-rate
