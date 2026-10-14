@@ -64,6 +64,11 @@ Read with `pyulog.ULog(path)`; parameters via `u.initial_parameters` and
 ## Workflow
 
 
+## debug :
+to help you investigate real logs, or params etc, the istructions are located in :
+/Users/sshakuf/Development/SpinAir/DroneSpinAirCam/documentation/DEBUG.md
+
+
 
 ## Out of scope
 - [Things Claude should not touch]

@@ -335,6 +335,7 @@ class MavLink:
         self._arrays = {}                      # name -> [float, ...]
         self._params = {}                      # name -> float
         self._param_types = {}                 # name -> MAV_PARAM_TYPE_*
+        self._param_set_retry = {}             # name -> deferred-write attempts
         self._messages = deque(maxlen=MAX_MESSAGES)
         self._ack = None
         self._param_list_t = 0.0
@@ -745,16 +746,58 @@ class MavLink:
             1.0 if want_arm else 0.0, 21196.0 if force else 0.0, 0, 0, 0, 0, 0))
 
     def _do_param_set(self, master, name, value, now):
+        """
+        Write a parameter, using its REAL type.
+
+        PX4 refuses a PARAM_SET whose param_type does not match the parameter's
+        actual type (mavlink_parameters.cpp:138) and it also reinterprets the
+        float payload bytewise for INT32 parameters, so guessing the type does
+        not merely produce a wrong value -- the write is rejected outright and
+        the vehicle keeps the old one.
+
+        Guessing REAL32 here used to silently lose every INT32 write made before
+        the type was learned. Observed as
+        ``ERROR [mavlink] param types mismatch param: DF_SWAY_EN`` in the vehicle
+        boot log, with DF_SWAY_EN staying at 1 after being set to 0 from the UI:
+        the swing damper kept running while the operator believed it was off.
+
+        If the type is not known yet, request the parameter and re-queue the
+        write instead of sending a guess.
+        """
         ts, tc = master.target_system, master.target_component
+        raw = name.encode("ascii", "replace")[:16]
+
         with self._lock:
-            ptype = self._param_types.get(name, mavlink.MAV_PARAM_TYPE_REAL32)
+            ptype = self._param_types.get(name)
+            attempts = self._param_set_retry.get(name, 0)
+
+        if ptype is None:
+            if attempts >= 3:
+                with self._lock:
+                    self._param_set_retry.pop(name, None)
+                self._note_error(
+                    "set %s failed: parameter type unknown after %d attempts "
+                    "(no PARAM_VALUE from the vehicle)" % (name, attempts))
+                return
+
+            with self._lock:
+                self._param_set_retry[name] = attempts + 1
+
+            # Ask for the type, then retry shortly. Never guess.
+            self._send(lambda: master.mav.param_request_read_send(ts, tc, raw, -1))
+            threading.Timer(
+                0.4, lambda: self._cmd_q.put(("param_set", name, value))).start()
+            self._log(6, "set %s deferred: learning type" % name, now)
+            return
+
+        with self._lock:
+            self._param_set_retry.pop(name, None)
+
         wire = encode_param_value(value, ptype)
-        self._send(lambda: master.mav.param_set_send(
-            ts, tc, name.encode("ascii", "replace")[:16], wire, ptype))
+        self._send(lambda: master.mav.param_set_send(ts, tc, raw, wire, ptype))
         self._log(6, "set %s = %g" % (name, value), now)
         # PX4 echoes a PARAM_VALUE; ask for it explicitly in case it does not.
-        self._send(lambda: master.mav.param_request_read_send(
-            ts, tc, name.encode("ascii", "replace")[:16], -1))
+        self._send(lambda: master.mav.param_request_read_send(ts, tc, raw, -1))
 
     def _do_param_list(self, master, prefix, now):
         if now - self._param_list_t < PARAM_LIST_MIN_GAP:

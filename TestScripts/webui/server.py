@@ -52,7 +52,7 @@ DEFAULT_OUT_DIR = os.path.join(HERE, "downloads")
 # --out=udp:<this-host>:14551 and we are the passive side. 14551 rather than
 # 14550 deliberately, so QGroundControl can keep its usual port and both run at
 # the same time. Use --connect auto for a direct USB board.
-DEFAULT_CONNECT = "udpin:0.0.0.0:14551"
+DEFAULT_CONNECT = "udpin:0.0.0.0:14552"
 
 # Sibling modules live next to this file; make that work regardless of cwd.
 if HERE not in sys.path:
