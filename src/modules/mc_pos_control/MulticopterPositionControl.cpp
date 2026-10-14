@@ -642,6 +642,8 @@ void MulticopterPositionControl::Run() {
 
         if (_target_hold.update(vehicle_local_position.dist_bottom,
                                 vehicle_local_position.dist_bottom_valid,
+                                vehicle_local_position.z, vehicle_local_position.z_valid,
+                                _vehicle_control_mode.flag_armed,
                                 sticks_centered, dt, target_vel_sp_ne)) {
           _setpoint.position[0] = NAN;
           _setpoint.position[1] = NAN;

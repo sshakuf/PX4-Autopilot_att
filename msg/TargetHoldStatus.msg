@@ -14,3 +14,7 @@ float32 vel_cmd_e       # commanded velocity setpoint, NED east [m/s]
 
 float32 integral_n      # integrator state contribution [m/s]
 float32 integral_e      # integrator state contribution [m/s]
+
+bool shadow             # tracking the beacon but NOT commanding (flag off, sticks deflected or disarmed); integrator held at zero
+bool height_estimated   # true if height is baro-extrapolated (rangefinder/flow terrain invalid)
+float32 height_scale    # DF_TGT_H_REF/DF_TGT_H_K agility factor applied to P/I/D and VMAX (1 = full)

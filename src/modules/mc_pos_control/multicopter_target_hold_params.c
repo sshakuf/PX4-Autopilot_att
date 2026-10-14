@@ -158,3 +158,51 @@ PARAM_DEFINE_FLOAT(DF_TGT_OFS_X, 0.0f);
  * @group Multicopter Position Control
  */
 PARAM_DEFINE_FLOAT(DF_TGT_OFS_Y, 0.0f);
+
+/**
+ * Target hold: minimum beacon spot score
+ *
+ * ir_camera_report.spot_score below this is treated as no target. Good
+ * detections report 127; log_122 shows frames with score 6-22 carrying
+ * frozen or bogus angles that jumped the offset by 0.2 m and kicked the
+ * vehicle. Set 0 to accept every valid frame.
+ *
+ * @min 0
+ * @max 255
+ * @group Multicopter Position Control
+ */
+PARAM_DEFINE_INT32(DF_TGT_MIN_SCR, 60);
+
+/**
+ * Target hold: height below which the outer gains are scaled down
+ *
+ * Below this height the outer P, I, D gains and DF_TGT_VMAX are multiplied by
+ *   s = constrain(height / DF_TGT_H_REF, DF_TGT_H_K, 1)
+ * so the drone chases the beacon more gently as the camera footprint shrinks and
+ * the beacon would otherwise be overshot out of the frame. The factor is
+ * low-passed (0.5 Hz) to keep the transition smooth when the height estimate jumps.
+ *
+ * At or above this height the factor is 1 (no change). 0 disables the feature.
+ *
+ * @unit m
+ * @min 0.0
+ * @max 5.0
+ * @decimal 2
+ * @increment 0.05
+ * @group Multicopter Position Control
+ */
+PARAM_DEFINE_FLOAT(DF_TGT_H_REF, 0.5f);
+
+/**
+ * Target hold: floor of the height-scaled agility factor
+ *
+ * Minimum value of the DF_TGT_H_REF scaling factor, reached at zero height.
+ * 1.0 disables the scaling; smaller = gentler near the ground.
+ *
+ * @min 0.05
+ * @max 1.0
+ * @decimal 2
+ * @increment 0.05
+ * @group Multicopter Position Control
+ */
+PARAM_DEFINE_FLOAT(DF_TGT_H_K, 0.3f);
