@@ -851,8 +851,18 @@ void MulticopterPositionControl::Run() {
       //     in, and gets rotated to body by the existing code below
       // Input is vehicle_local_position.ax/ay: IMU + attitude derived, published
       // even when xy_valid == 0, so it does not depend on horizontal aiding.
+      //
+      // Held in reset while disarmed. This loop runs whenever position control
+      // is enabled, armed or not, so the leaky integrator used to accumulate
+      // whatever the vehicle felt while hanging or being handled before arming.
+      // log_25: at the first armed sample the damper already held a 0.68 m/s
+      // swing estimate and commanded 0.51 thrust, so the motors got a kick the
+      // instant they were allowed to spin. Gating on flag_armed clears the
+      // state on the disarm->arm edge (setEnabled resets on both edges); the
+      // filters then settle from zero in about 3/(2*pi*DF_SWAY_HP) seconds.
       {
-        _swing_damper.setEnabled(_param_df_sway_en.get() != 0);
+        _swing_damper.setEnabled(_param_df_sway_en.get() != 0 &&
+                                 _vehicle_control_mode.flag_armed);
         _swing_damper.setGains(_param_df_sway_d.get(), _param_df_sway_max.get());
         _swing_damper.setFilters(_param_df_sway_hp.get(), _param_df_sway_lp.get());
 

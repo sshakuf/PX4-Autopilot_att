@@ -78,7 +78,10 @@ public:
 	SwingDamper() = default;
 	~SwingDamper() = default;
 
-	/** DF_SWAY_EN. Disabling clears the filter state. */
+	/**
+	 * DF_SWAY_EN && armed. Clears the filter state on either edge, so the
+	 * damper never carries a pre-arm estimate into the first armed sample.
+	 */
 	void setEnabled(bool enabled);
 
 	/**
