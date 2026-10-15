@@ -112,3 +112,6 @@ keys/
 movementTest/logs/
 .gstack/
 TestScripts/webui/downloads/
+
+# linked git worktrees (git worktree add .worktrees/<branch>)
+.worktrees/
