@@ -286,3 +286,51 @@ TEST(TargetHoldCore, OffsetAtLossIsCorrectedForLowPassLag)
 	EXPECT_EQ(out.state, State::COAST);
 	EXPECT_NEAR(out.pred(0), before.offset(0) - 0.3f * 0.08f, 0.012f);
 }
+
+TEST(TargetHoldCore, BandFrameBetweenLowFramesResetsTheLossCount)
+{
+	Sim s;
+	s.beacon(0.10f, 0.f, 127);
+	s.step();
+	s.frozenLowScore(5);
+	s.step();                       // low #1
+	s.beacon(0.10f, 0.f, 50);
+	s.step();                       // band: still tracking, count resets
+	s.frozenLowScore(5);
+	const Output out = s.step();    // low #1 again, not #2
+	EXPECT_EQ(out.state, State::TRACK);
+}
+
+TEST(TargetHoldCore, SticksDuringRecoveryAbortToLost)
+{
+	Sim s;
+	s.beacon(0.10f, 0.f);
+	s.step();
+	s.frozenLowScore(5);
+	s.step();
+	s.step();
+	ASSERT_EQ(s.core.state(), State::COAST);
+	s.in.sticks_centered = false;
+	const Output out = s.step();
+	EXPECT_EQ(out.state, State::LOST);
+	EXPECT_FALSE(out.active);
+	EXPECT_FLOAT_EQ(out.integral(0), 0.f);
+}
+
+TEST(TargetHoldCore, FlowVelocityInvalidDuringRecoveryGoesToLostImmediately)
+{
+	Sim s;
+	s.beacon(0.10f, 0.f);
+	s.step();
+	s.frozenLowScore(5);
+	s.step();
+	s.step();
+	ASSERT_EQ(s.core.state(), State::COAST);
+	s.in.v_xy_valid = false;
+	s.in.vx = NAN;
+	s.in.vy = NAN;
+	const Output out = s.step();
+	EXPECT_EQ(out.state, State::LOST);
+	EXPECT_FALSE(out.active);
+	EXPECT_TRUE(PX4_ISFINITE(out.vel_sp(0)));
+}

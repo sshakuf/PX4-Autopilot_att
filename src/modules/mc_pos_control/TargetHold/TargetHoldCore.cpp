@@ -188,6 +188,7 @@ Output TargetHoldCore::update(const Input &in)
 		target_valid = true;
 
 	} else if (score >= _g.scr_lo && in_track) {
+		_low_frames = 0;
 		target_valid = true;
 
 	} else {
@@ -239,6 +240,14 @@ Output TargetHoldCore::update(const Input &in)
 		break;
 
 	case State::COAST:
+		if (shadow || !flow_ok) {
+			// sticks, disarm, flag off, or nothing to dead-reckon with
+			reset();
+			_state = State::LOST;
+			_state_enter_us = in.now_us;
+			break;
+		}
+
 		if (tState(in.now_us) >= _g.coast_t) {
 			// PREDICT is wired in Task 4; until then COAST gives up
 			reset();
