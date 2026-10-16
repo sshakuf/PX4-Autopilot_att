@@ -61,6 +61,11 @@ void TargetHoldCore::reset()
 	_height_scale = 1.f;
 	_integral.zero();
 	_offset_prev_valid = false;
+	_low_frames = 0;
+	_edge_imminent = false;
+	_loss_kind = LossKind::NONE;
+	_use_pos = false;
+	_vel_prev.zero();
 }
 
 bool TargetHoldCore::computeOffset(const Input &in, const float height_m, Vector2f &offset_ne) const
@@ -110,6 +115,37 @@ void TargetHoldCore::enterTrack(const Input &in, const Vector2f &offset, const f
 	_height_scale = heightScaleRaw(height_est);
 }
 
+void TargetHoldCore::onLoss(const Input &in, const bool flow_ok)
+{
+	_loss_us = in.now_us;
+	_loss_kind = _edge_imminent ? LossKind::EDGE : LossKind::DROPOUT;
+
+	// undo the 2 Hz low-pass lag: d(offset)/dt = -v, so the true offset is
+	// offset_f + tau * (-v)
+	_offset_0 = _offset_lpf.getState();
+
+	if (flow_ok) {
+		_offset_0 -= vehicleVel(in) * TAU_LPF;
+	}
+
+	_pred_offset = _offset_0;
+	_use_pos = in.xy_valid && PX4_ISFINITE(in.x) && PX4_ISFINITE(in.y);
+
+	if (_use_pos) {
+		_p_target = Vector2f(in.x, in.y) + _offset_0;
+	}
+
+	if (_g.coast_t <= FLT_EPSILON || !flow_ok) {
+		// recovery disabled, or nothing to dead-reckon with: today's behaviour
+		reset();
+		_state = State::LOST;
+		_state_enter_us = in.now_us;
+		return;
+	}
+
+	setState(State::COAST, in.now_us);
+}
+
 Output TargetHoldCore::update(const Input &in)
 {
 	Output out{};
@@ -131,16 +167,59 @@ Output TargetHoldCore::update(const Input &in)
 		height_estimated = true;
 	}
 
-	// ---- beacon validity (single threshold; hysteresis arrives in Task 3) ----
+	// ---- beacon validity with score hysteresis ----
+	// enter at >= min_scr; while tracking, tolerate the band [scr_lo, min_scr);
+	// below scr_lo on two consecutive reports (frames or heartbeats) is a loss.
+	const bool new_report = in.report.timestamp != _last_report_ts;
+	_last_report_ts = in.report.timestamp;
+
 	const bool report_fresh = in.report.valid
 				  && PX4_ISFINITE(in.report.angle_x) && PX4_ISFINITE(in.report.angle_y)
 				  && (in.now_us - in.report.timestamp < REPORT_TIMEOUT_US);
-	const bool target_valid = report_fresh && ((int32_t)in.report.spot_score >= _g.min_scr);
+	const int32_t score = (int32_t)in.report.spot_score;
+	const bool in_track = (_state == State::TRACK);
+	bool target_valid = false;
+
+	if (!report_fresh) {
+		_low_frames = 2;
+
+	} else if (score >= _g.min_scr) {
+		_low_frames = 0;
+		target_valid = true;
+
+	} else if (score >= _g.scr_lo && in_track) {
+		target_valid = true;
+
+	} else {
+		if (new_report && _low_frames < 2) {
+			_low_frames++;
+		}
+
+		target_valid = in_track && _low_frames < 2;
+	}
+
+	// tolerated first low frame: stay in TRACK but do not integrate on it
+	const bool suspect_frame = target_valid && report_fresh && score < _g.scr_lo;
 
 	Vector2f offset_meas{};
 	const bool offset_ok = target_valid && in.have_attitude && height_ok && computeOffset(in, height_est, offset_meas);
 
+	// geometric pre-warning: spot near the frame edge
+	if (offset_ok && in.report.frame_width > 0 && in.report.frame_height > 0) {
+		const float nx = fabsf(in.report.dx_px) / (0.5f * (float)in.report.frame_width);
+		const float ny = fabsf(in.report.dy_px) / (0.5f * (float)in.report.frame_height);
+		_edge_imminent = math::max(nx, ny) > EDGE_LATCH_FRACTION;
+	}
+
 	const bool shadow = !in.enabled || !in.sticks_centered || !in.armed;
+	const bool flow_ok = in.v_xy_valid && PX4_ISFINITE(in.vx) && PX4_ISFINITE(in.vy);
+
+	// EKF lateral position resets shift the stored target
+	if (_use_pos && in.xy_reset_counter != _xy_reset_counter) {
+		_p_target += in.delta_xy;
+	}
+
+	_xy_reset_counter = in.xy_reset_counter;
 
 	// ---- transitions ----
 	switch (_state) {
@@ -154,7 +233,17 @@ Output TargetHoldCore::update(const Input &in)
 
 	case State::TRACK:
 		if (!offset_ok) {
-			reset();   // Task 3 replaces this with the COAST entry
+			onLoss(in, flow_ok);
+		}
+
+		break;
+
+	case State::COAST:
+		if (tState(in.now_us) >= _g.coast_t) {
+			// PREDICT is wired in Task 4; until then COAST gives up
+			reset();
+			_state = State::LOST;
+			_state_enter_us = in.now_us;
 		}
 
 		break;
@@ -171,8 +260,17 @@ Output TargetHoldCore::update(const Input &in)
 	out.height_estimated = height_estimated;
 	out.height_scale = _height_scale;
 	out.integral = _integral;
+	out.loss_kind = _loss_kind;
 
-	if (_state != State::TRACK) {
+	// keep logging a beacon seen outside the capture radius
+	if (offset_ok && (_state == State::IDLE || _state == State::LOST)) {
+		out.offset = offset_meas;
+	}
+
+	const bool recovering = (_state == State::COAST || _state == State::PREDICT || _state == State::SEEK);
+
+	if (_state != State::TRACK && !recovering) {
+		_vel_prev.zero();
 		return out;
 	}
 
@@ -186,42 +284,70 @@ Output TargetHoldCore::update(const Input &in)
 	const float hs = _height_scale;
 	out.height_scale = hs;
 
-	_offset_lpf.setParameters(dt, 1.f / (2.f * (float)M_PI * OFFSET_LPF_CUTOFF));
-	_offset_lpf.update(offset_meas);
-	const Vector2f offset_f = _offset_lpf.getState();
+	// ---- offset driving the PID ----
+	Vector2f offset_ctrl{};
+	Vector2f derivative_f{};
 
-	Vector2f derivative{};
+	if (_state == State::TRACK) {
+		_offset_lpf.setParameters(dt, 1.f / (2.f * (float)M_PI * OFFSET_LPF_CUTOFF));
+		_offset_lpf.update(offset_meas);
+		offset_ctrl = _offset_lpf.getState();
 
-	if (_offset_prev_valid) {
-		derivative = (offset_f - _offset_prev) / dt;
+		Vector2f derivative{};
+
+		if (_offset_prev_valid) {
+			derivative = (offset_ctrl - _offset_prev) / dt;
+		}
+
+		_offset_prev = offset_ctrl;
+		_offset_prev_valid = true;
+		_derivative_lpf.setParameters(dt, 1.f / (2.f * (float)M_PI * DERIVATIVE_LPF_CUTOFF));
+		_derivative_lpf.update(derivative);
+		derivative_f = _derivative_lpf.getState();
+
+	} else {
+		// propagate the prediction (Task 4 adds the position-based form)
+		_pred_offset -= vehicleVel(in) * dt;
+		offset_ctrl = _pred_offset;     // no low-pass, no D on a prediction
+		out.pred = _pred_offset;
+		out.loss_kind = _loss_kind;
+		out.pred_sigma = 0.025f + _g.dr_bias * (float)(in.now_us - _loss_us) * 1e-6f;
 	}
 
-	_offset_prev = offset_f;
-	_offset_prev_valid = true;
-	_derivative_lpf.setParameters(dt, 1.f / (2.f * (float)M_PI * DERIVATIVE_LPF_CUTOFF));
-	_derivative_lpf.update(derivative);
+	out.offset = offset_ctrl;
 
 	const float vmax = math::max(_g.vmax * hs, 0.05f);
-	Vector2f vel_cmd = offset_f * (_g.p * hs) + _integral + _derivative_lpf.getState() * (_g.d * hs);
+	Vector2f vel_cmd = offset_ctrl * (_g.p * hs) + _integral + derivative_f * (_g.d * hs);
 
-	out.offset = offset_f;
-
-	if (shadow) {
+	if (_state == State::TRACK && shadow) {
 		_integral.zero();
 		out.integral.zero();
 		out.vsp_raw = vel_cmd;
 		out.vel_sp = (vel_cmd.norm() > vmax) ? Vector2f(vel_cmd.unit_or_zero() * vmax) : vel_cmd;
 		out.active = false;
+		_vel_prev.zero();
 		return out;
 	}
 
-	// integrate only when not saturated (anti-windup)
-	if (vel_cmd.norm() < vmax) {
-		_integral += offset_f * (_g.i * hs) * dt;
+	// ---- integrator: runs in TRACK, frozen in COAST/PREDICT, decays in SEEK ----
+	if (_state == State::TRACK) {
+		if (suspect_frame) {
+			out.integ_frozen = true;
 
-		if (_integral.norm() > _g.ilim && _g.ilim > FLT_EPSILON) {
-			_integral = _integral.unit_or_zero() * _g.ilim;
+		} else if (vel_cmd.norm() < vmax) {
+			_integral += offset_ctrl * (_g.i * hs) * dt;
+
+			if (_integral.norm() > _g.ilim && _g.ilim > FLT_EPSILON) {
+				_integral = _integral.unit_or_zero() * _g.ilim;
+			}
 		}
+
+	} else if (_state == State::SEEK) {
+		_integral *= expf(-dt / 2.f);
+		out.integ_frozen = false;
+
+	} else {
+		out.integ_frozen = true;
 	}
 
 	out.vsp_raw = vel_cmd;
@@ -230,6 +356,8 @@ Output TargetHoldCore::update(const Input &in)
 		vel_cmd = vel_cmd.unit_or_zero() * vmax;
 	}
 
+	// caps and slew arrive in Task 5
+	_vel_prev = vel_cmd;
 	out.vel_sp = vel_cmd;
 	out.integral = _integral;
 	out.active = true;

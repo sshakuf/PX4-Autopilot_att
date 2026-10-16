@@ -163,6 +163,11 @@ private:
 	void enterTrack(const Input &in, const matrix::Vector2f &offset, float height_est);
 	void setState(State s, uint64_t now_us);
 	float tState(uint64_t now_us) const { return (float)(now_us - _state_enter_us) * 1e-6f; }
+	void onLoss(const Input &in, bool flow_ok);
+	matrix::Vector2f vehicleVel(const Input &in) const { return matrix::Vector2f(in.vx, in.vy); }
+
+	static constexpr float TAU_LPF = 0.08f;              // s, 1/(2*pi*2 Hz)
+	static constexpr float EDGE_LATCH_FRACTION = 0.75f;  // of the half-frame
 
 	static constexpr float OFFSET_LPF_CUTOFF = 2.f;      // Hz
 	static constexpr float DERIVATIVE_LPF_CUTOFF = 2.f;  // Hz
@@ -184,6 +189,21 @@ private:
 	bool _offset_prev_valid{false};
 	matrix::Vector2f _integral{};
 	float _height_scale{1.f};
+
+	// loss detection
+	uint64_t _last_report_ts{0};
+	uint8_t _low_frames{0};
+	bool _edge_imminent{false};
+
+	// recovery
+	uint64_t _loss_us{0};
+	LossKind _loss_kind{LossKind::NONE};
+	matrix::Vector2f _offset_0{};        // offset frozen at loss, lag-corrected
+	matrix::Vector2f _pred_offset{};     // predicted offset to the target
+	matrix::Vector2f _p_target{};        // absolute EKF position of the target (when _use_pos)
+	bool _use_pos{false};
+	uint8_t _xy_reset_counter{0};
+	matrix::Vector2f _vel_prev{};        // last commanded velocity (continuity, slew)
 };
 
 } // namespace target_hold

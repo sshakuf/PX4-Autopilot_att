@@ -178,3 +178,111 @@ TEST(TargetHoldCore, PredictTimeFollowsHeight)
 	EXPECT_NEAR(TargetHoldCore::predictTime(1.0f, g), 5.0f, 0.01f);
 	EXPECT_NEAR(TargetHoldCore::predictTime(0.05f, g), 1.0f, 0.01f);   // clamped low
 }
+
+TEST(TargetHoldCore, ScoreInHysteresisBandKeepsTracking)
+{
+	Sim s;
+	s.beacon(0.10f, 0.f, 127);
+	s.step();
+	s.beacon(0.10f, 0.f, 50);   // between scr_lo 40 and min_scr 60
+	const Output out = s.run(0.5f);
+	EXPECT_EQ(out.state, State::TRACK);
+	EXPECT_TRUE(out.active);
+}
+
+TEST(TargetHoldCore, ScoreInBandDoesNotEngageFromIdle)
+{
+	Sim s;
+	s.beacon(0.10f, 0.f, 50);
+	const Output out = s.run(0.5f);
+	EXPECT_EQ(out.state, State::IDLE);
+}
+
+TEST(TargetHoldCore, OneLowScoreFrameIsNotALoss)
+{
+	Sim s;
+	s.beacon(0.10f, 0.f);
+	s.step();
+	s.frozenLowScore(5);
+	const Output out = s.step();   // one frame below scr_lo
+	EXPECT_EQ(out.state, State::TRACK);
+}
+
+TEST(TargetHoldCore, TwoLowScoreFramesEnterCoastWithIntegratorFrozenAndOutputContinuous)
+{
+	Sim s;
+	s.beacon(0.20f, 0.f);
+	Output before = s.run(5.f);          // let the integrator build
+	ASSERT_GT(before.integral(0), 0.f);
+	s.frozenLowScore(5);                 // the driver's 1 s freeze: valid, low score
+	s.step();
+	const Output out = s.step();
+	EXPECT_EQ(out.state, State::COAST);
+	EXPECT_TRUE(out.active);
+	EXPECT_TRUE(out.integ_frozen);
+	EXPECT_FLOAT_EQ(out.integral(0), before.integral(0));
+	EXPECT_EQ(out.loss_kind, LossKind::DROPOUT);
+	// still pushing north, continuous with the pre-loss command (vehicle stationary)
+	EXPECT_NEAR(out.vel_sp(0), before.vel_sp(0), 0.01f);
+	EXPECT_NEAR(out.pred(0), before.offset(0), 0.01f);
+}
+
+TEST(TargetHoldCore, HeartbeatWithNanAnglesAfterFreezeDoesNotCrashOrEngage)
+{
+	Sim s;
+	s.beacon(0.10f, 0.f);
+	s.step();
+	s.frozenLowScore(5);
+	s.run(0.2f);
+	s.heartbeat();
+	const Output out = s.run(0.2f);
+	EXPECT_NE(out.state, State::TRACK);
+	EXPECT_TRUE(PX4_ISFINITE(out.vel_sp(0)));
+}
+
+TEST(TargetHoldCore, LossWhileSpotNearEdgeIsClassifiedEdge)
+{
+	Sim s;
+	s.beacon(0.08f, 0.f);
+	s.in.report.dy_px = -0.9f * 480.f;   // 90% of the half-frame on the narrow axis
+	s.step();
+	s.frozenLowScore(5);
+	s.step();
+	const Output out = s.step();
+	EXPECT_EQ(out.state, State::COAST);
+	EXPECT_EQ(out.loss_kind, LossKind::EDGE);
+}
+
+TEST(TargetHoldCore, CoastExpiresAfterCoastTime)
+{
+	Sim s;
+	s.g.pred_t = 0.f;   // no PREDICT yet (Task 4 wires it); COAST -> LOST
+	s.setGains();
+	s.beacon(0.10f, 0.f);
+	s.step();
+	s.frozenLowScore(5);
+	s.step();
+	s.step();
+	ASSERT_EQ(s.core.state(), State::COAST);
+	Output out = s.run(0.30f);
+	EXPECT_EQ(out.state, State::COAST);
+	out = s.run(0.10f);
+	EXPECT_EQ(out.state, State::LOST);
+	EXPECT_FALSE(out.active);
+}
+
+TEST(TargetHoldCore, OffsetAtLossIsCorrectedForLowPassLag)
+{
+	// vehicle moving north at 0.3 m/s toward a beacon: the 2 Hz filter lags by
+	// 0.08 s * 0.3 m/s = 2.4 cm; the frozen offset must be the filtered offset
+	// minus v * tau, i.e. smaller than the lagging filter state.
+	Sim s;
+	s.in.vx = 0.3f;
+	s.beacon(0.30f, 0.f);
+	const Output before = s.run(1.f);
+	s.frozenLowScore(5);
+	s.step();
+	const Output out = s.step();
+	EXPECT_EQ(out.state, State::COAST);
+	EXPECT_NEAR(out.pred(0), before.offset(0) - 0.3f * 0.08f, 0.012f);
+}
