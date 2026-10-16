@@ -34,6 +34,7 @@
 add_subdirectory(GotoControl)
 add_subdirectory(PositionControl)
 add_subdirectory(Takeoff)
+add_subdirectory(TargetHold)
 
 px4_add_module(
 	MODULE modules__mc_pos_control
@@ -50,6 +51,7 @@ px4_add_module(
 		GotoControl
 		PositionControl
 		Takeoff
+		TargetHoldCore
 		controllib
 		geo
 		SlewRate
