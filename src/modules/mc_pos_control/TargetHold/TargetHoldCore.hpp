@@ -158,9 +158,32 @@ public:
 	static constexpr uint64_t REPORT_TIMEOUT_US = 500000;
 
 private:
-	// filled in by later tasks
+	bool computeOffset(const Input &in, float height_m, matrix::Vector2f &offset_ne) const;
+	float heightScaleRaw(float height_m) const;
+	void enterTrack(const Input &in, const matrix::Vector2f &offset, float height_est);
+	void setState(State s, uint64_t now_us);
+	float tState(uint64_t now_us) const { return (float)(now_us - _state_enter_us) * 1e-6f; }
+
+	static constexpr float OFFSET_LPF_CUTOFF = 2.f;      // Hz
+	static constexpr float DERIVATIVE_LPF_CUTOFF = 2.f;  // Hz
+	static constexpr float MIN_HEIGHT = 0.1f;            // m, projection clamp
+	static constexpr float HEIGHT_SCALE_LPF_HZ = 0.5f;
+	static constexpr float MIN_DOWN_COMPONENT = 0.3f;
+
 	Gains _g{};
 	State _state{State::IDLE};
+	uint64_t _state_enter_us{0};
+
+	bool _have_valid_height{false};
+	float _last_valid_height{0.f};
+	float _last_valid_baro_z{0.f};
+
+	AlphaFilter<matrix::Vector2f> _offset_lpf{};
+	AlphaFilter<matrix::Vector2f> _derivative_lpf{};
+	matrix::Vector2f _offset_prev{};
+	bool _offset_prev_valid{false};
+	matrix::Vector2f _integral{};
+	float _height_scale{1.f};
 };
 
 } // namespace target_hold

@@ -1,18 +1,180 @@
 #include <gtest/gtest.h>
 #include <TargetHoldCore.hpp>
+#include <mathlib/mathlib.h>
+#include <px4_platform_common/defines.h>
+#include <math.h>
 
 using namespace target_hold;
+using matrix::Vector2f;
+using matrix::Quatf;
+using matrix::Eulerf;
+
+// Level vehicle, yaw 0, so body X = north and body Y = east. A beacon at ground
+// offset (n, e) from a camera at height h has bearing angle_x = atan(n/h),
+// angle_y = atan(e/h).
+struct Sim {
+	TargetHoldCore core;
+	Gains g{};
+	Input in{};
+	uint64_t t{1000000};
+
+	Sim()
+	{
+		core.setGains(g);
+		in.q = Quatf();
+		in.have_attitude = true;
+		in.height_m = 0.2f;
+		in.height_valid = true;
+		in.baro_z = -0.2f;
+		in.baro_z_valid = true;
+		in.armed = true;
+		in.sticks_centered = true;
+		in.enabled = true;
+		in.v_xy_valid = true;
+		in.xy_valid = true;
+		in.dt = 0.01f;
+		in.now_us = t;
+	}
+
+	void setGains() { core.setGains(g); }
+
+	// beacon seen at ground offset (n, e) with the spot mid-frame
+	void beacon(float n, float e, uint32_t score = 127)
+	{
+		in.report.valid = true;
+		in.report.angle_x = atan2f(n, in.height_m);
+		in.report.angle_y = atan2f(e, in.height_m);
+		in.report.dx_px = 0.f;
+		in.report.dy_px = 0.f;
+		in.report.spot_score = score;
+	}
+
+	// what the driver publishes during its 1 s freeze: last spot, low score, valid
+	void frozenLowScore(uint32_t score = 5)
+	{
+		in.report.valid = true;
+		in.report.spot_score = score;
+	}
+
+	// what the driver publishes after the freeze: heartbeat, no target
+	void heartbeat()
+	{
+		in.report.valid = false;
+		in.report.angle_x = NAN;
+		in.report.angle_y = NAN;
+		in.report.dx_px = 0.f;
+		in.report.dy_px = 0.f;
+		in.report.spot_score = 0;
+	}
+
+	Output step(float dt = 0.01f)
+	{
+		t += (uint64_t)(dt * 1e6f);
+		in.now_us = t;
+		in.dt = dt;
+		in.report.timestamp = t;   // every step delivers a report (frame or heartbeat)
+		return core.update(in);
+	}
+
+	Output run(float seconds, float dt = 0.01f)
+	{
+		Output o{};
+		const int n = (int)(seconds / dt + 0.5f);
+
+		for (int k = 0; k < n; k++) { o = step(dt); }
+
+		return o;
+	}
+};
 
 TEST(TargetHoldCore, StartsIdleAndInactive)
 {
-	TargetHoldCore core;
-	Input in{};
-	in.now_us = 1000000;
-	in.dt = 0.01f;
-	const Output out = core.update(in);
-	EXPECT_EQ(core.state(), State::IDLE);
+	Sim s;
+	const Output out = s.step();
+	EXPECT_EQ(s.core.state(), State::IDLE);
 	EXPECT_FALSE(out.active);
+}
+
+TEST(TargetHoldCore, EngagesWithinCaptureRadiusAndPushesTowardBeacon)
+{
+	Sim s;
+	s.beacon(0.10f, 0.f);
+	const Output out = s.step();
+	EXPECT_EQ(out.state, State::TRACK);
+	EXPECT_TRUE(out.active);
+	// P = 0.5, height scale at 0.2 m = max(0.2/0.5, 0.3) = 0.4 -> 0.5 * 0.4 * 0.10 = 0.02 m/s north
+	EXPECT_NEAR(out.vel_sp(0), 0.02f, 0.002f);
+	EXPECT_NEAR(out.vel_sp(1), 0.f, 0.001f);
+	EXPECT_NEAR(out.offset(0), 0.10f, 0.005f);
+}
+
+TEST(TargetHoldCore, DoesNotEngageOutsideCaptureRadius)
+{
+	Sim s;
+	s.in.height_m = 2.f;
+	s.beacon(3.5f, 0.f);   // 3.5 m > DF_TGT_MAX_R 3.0
+	const Output out = s.step();
 	EXPECT_EQ(out.state, State::IDLE);
-	EXPECT_FLOAT_EQ(out.vel_sp(0), 0.f);
-	EXPECT_FLOAT_EQ(out.vel_sp(1), 0.f);
+	EXPECT_FALSE(out.active);
+}
+
+TEST(TargetHoldCore, TiltCompensationRemovesPhantomOffset)
+{
+	// Beacon straight below, vehicle rolled +10 deg (right side down): the body
+	// +Y axis now tips toward the ground, so the camera sees the spot 10 deg
+	// toward +Y (NED->body of (0,0,1) is (0, sin(roll), cos(roll))), but the
+	// ground offset must be ~0.
+	Sim s;
+	s.in.q = Quatf(Eulerf(math::radians(10.f), 0.f, 0.f));
+	s.in.report.valid = true;
+	s.in.report.angle_x = 0.f;
+	s.in.report.angle_y = math::radians(10.f);    // spot appears toward +Y
+	s.in.report.spot_score = 127;
+	const Output out = s.step();
+	EXPECT_EQ(out.state, State::TRACK);
+	EXPECT_NEAR(out.offset(1), 0.f, 0.01f);
+}
+
+TEST(TargetHoldCore, ShadowWhenDisabledKeepsIntegratorZeroAndReturnsInactive)
+{
+	Sim s;
+	s.in.enabled = false;
+	s.beacon(0.10f, 0.f);
+	const Output out = s.run(2.f);
+	EXPECT_EQ(out.state, State::TRACK);
+	EXPECT_TRUE(out.shadow);
+	EXPECT_FALSE(out.active);
+	EXPECT_FLOAT_EQ(out.integral(0), 0.f);
+}
+
+TEST(TargetHoldCore, IntegratorAccumulatesAndIsClamped)
+{
+	Sim s;
+	s.g.ilim = 0.05f;
+	s.setGains();
+	s.beacon(0.20f, 0.f);
+	const Output out = s.run(20.f);
+	EXPECT_GT(out.integral(0), 0.04f);
+	EXPECT_LE(out.integral.norm(), 0.05f + 1e-4f);
+}
+
+TEST(TargetHoldCore, HeightExtrapolatedFromBaroWhenRangefinderInvalid)
+{
+	Sim s;
+	s.beacon(0.10f, 0.f);
+	s.step();
+	s.in.height_valid = false;
+	s.in.baro_z = -0.5f;   // climbed 0.3 m by baro
+	const Output out = s.step();
+	EXPECT_TRUE(out.height_estimated);
+	EXPECT_NEAR(out.height, 0.5f, 0.01f);
+}
+
+TEST(TargetHoldCore, PredictTimeFollowsHeight)
+{
+	Gains g{};
+	EXPECT_NEAR(TargetHoldCore::predictTime(0.2f, g), 1.63f, 0.05f);
+	EXPECT_NEAR(TargetHoldCore::predictTime(0.5f, g), 5.0f, 0.05f);
+	EXPECT_NEAR(TargetHoldCore::predictTime(1.0f, g), 5.0f, 0.01f);
+	EXPECT_NEAR(TargetHoldCore::predictTime(0.05f, g), 1.0f, 0.01f);   // clamped low
 }
