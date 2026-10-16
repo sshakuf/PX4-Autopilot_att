@@ -167,6 +167,7 @@ private:
 	float tState(uint64_t now_us) const { return (float)(now_us - _state_enter_us) * 1e-6f; }
 	void onLoss(const Input &in, bool flow_ok);
 	void toLost(uint64_t now_us);
+	void tryReacquire(const Input &in, const matrix::Vector2f &offset_meas, float height_est);
 	matrix::Vector2f vehicleVel(const Input &in) const { return matrix::Vector2f(in.vx, in.vy); }
 
 	static constexpr float TAU_LPF = 0.08f;              // s, 1/(2*pi*2 Hz)
@@ -211,6 +212,8 @@ private:
 	uint8_t _xy_reset_counter{0};
 	matrix::Vector2f _vel_prev{};        // last commanded velocity (continuity, slew)
 	float _carried_t{0.f};
+	matrix::Vector2f _innov{};           // measured - predicted at last reacquire
+	float _innov_t{0.f};                 // s since loss at last reacquire
 };
 
 } // namespace target_hold

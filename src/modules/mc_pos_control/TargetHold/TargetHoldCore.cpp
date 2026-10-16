@@ -67,6 +67,8 @@ void TargetHoldCore::reset()
 	_use_pos = false;
 	_vel_prev.zero();
 	_carried_t = 0.f;
+	_innov.zero();
+	_innov_t = 0.f;
 }
 
 void TargetHoldCore::toLost(const uint64_t now_us)
@@ -74,6 +76,35 @@ void TargetHoldCore::toLost(const uint64_t now_us)
 	reset();
 	_state = State::LOST;
 	_state_enter_us = now_us;
+}
+
+void TargetHoldCore::tryReacquire(const Input &in, const Vector2f &offset_meas, const float height_est)
+{
+	const float t_loss = (float)(in.now_us - _loss_us) * 1e-6f;
+	const float sigma = 0.025f + _g.dr_bias * t_loss;
+	const float gate = 0.6f * halfFootprintNarrow(height_est) + 3.f * sigma;
+	const Vector2f innov = offset_meas - _pred_offset;
+
+	if (innov.norm() <= gate) {
+		// same target: resume without a reset
+		_innov = innov;
+		_innov_t = t_loss;
+		setState(State::TRACK, in.now_us);
+		_offset_lpf.reset(offset_meas);
+		_derivative_lpf.reset(Vector2f{});
+		_offset_prev_valid = false;
+		_low_frames = 0;
+		return;
+	}
+
+	if (offset_meas.norm() <= _g.max_r) {
+		// a different (or badly predicted) target: new capture
+		_innov = innov;
+		_innov_t = t_loss;
+		enterTrack(in, offset_meas, height_est);
+	}
+
+	// else: far false spot, keep recovering
 }
 
 float TargetHoldCore::velCap(const float h, const float hs) const
@@ -259,13 +290,17 @@ Output TargetHoldCore::update(const Input &in)
 
 	case State::COAST:
 	case State::PREDICT:
+	case State::SEEK:
 		if (shadow || !flow_ok) {
 			// sticks, disarm, flag off, or nothing to dead-reckon with
 			toLost(in.now_us);
 			break;
 		}
 
-		if (_state == State::COAST && tState(in.now_us) >= _g.coast_t) {
+		if (offset_ok) {
+			tryReacquire(in, offset_meas, height_est);
+
+		} else if (_state == State::COAST && tState(in.now_us) >= _g.coast_t) {
 			if (_g.pred_t <= FLT_EPSILON) {
 				toLost(in.now_us);
 
@@ -293,6 +328,8 @@ Output TargetHoldCore::update(const Input &in)
 	out.height_scale = _height_scale;
 	out.integral = _integral;
 	out.loss_kind = _loss_kind;
+	out.innov = _innov;
+	out.innov_t = _innov_t;
 
 	// keep logging a beacon seen outside the capture radius
 	if (offset_ok && (_state == State::IDLE || _state == State::LOST)) {

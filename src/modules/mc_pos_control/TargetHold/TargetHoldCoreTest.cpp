@@ -503,3 +503,44 @@ TEST(TargetHoldCore, CarriedFlagWhenVelocityOpposesCommand)
 	out = s.step();
 	EXPECT_FALSE(out.carried);
 }
+
+TEST(TargetHoldCore, ReacquireWithinGateResumesTrackKeepingIntegrator)
+{
+	Sim s;
+	const Output before = loseBeacon(s, 0.20f, 0.f, 5.f);
+	ASSERT_GT(before.integral(0), 0.f);
+	s.run(0.5f);                        // in PREDICT
+	s.beacon(0.21f, 0.f);               // 1 cm off the prediction
+	const Output out = s.step();
+	EXPECT_EQ(out.state, State::TRACK);
+	EXPECT_NEAR(out.integral(0), before.integral(0), 1e-4f);  // kept, plus at most one integration step
+	EXPECT_NEAR(out.innov(0), 0.01f, 0.01f);
+	EXPECT_NEAR(out.innov_t, 0.52f, 0.05f);
+	EXPECT_NEAR(out.offset(0), 0.21f, 0.01f);   // LPF re-seeded, no step from stale state
+}
+
+TEST(TargetHoldCore, ReacquireOutsideGateButInsideRadiusIsANewCapture)
+{
+	Sim s;
+	const Output before = loseBeacon(s, 0.20f, 0.f, 5.f);
+	ASSERT_GT(before.integral(0), 0.01f);
+	s.run(0.5f);
+	// gate at 0.2 m after ~0.5 s: 0.6*0.09 + 3*(0.025+0.04*0.5) = 0.054 + 0.135 = 0.19 m
+	s.beacon(0.60f, 0.f);
+	const Output out = s.step();
+	EXPECT_EQ(out.state, State::TRACK);
+	EXPECT_LT(out.integral(0), 1e-3f);  // zeroed by the new capture, plus at most one integration step (before was > 0.01)
+}
+
+TEST(TargetHoldCore, FarFalseSpotDuringRecoveryIsIgnored)
+{
+	// Review Focus 4
+	Sim s;
+	loseBeacon(s, 0.20f, 0.f);
+	s.run(0.5f);
+	s.in.height_m = 2.0f;
+	s.beacon(3.5f, 0.f);                // beyond DF_TGT_MAX_R
+	const Output out = s.step();
+	EXPECT_EQ(out.state, State::PREDICT);
+	EXPECT_TRUE(out.active);
+}
