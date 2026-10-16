@@ -544,3 +544,67 @@ TEST(TargetHoldCore, FarFalseSpotDuringRecoveryIsIgnored)
 	EXPECT_EQ(out.state, State::PREDICT);
 	EXPECT_TRUE(out.active);
 }
+
+TEST(TargetHoldCore, SeekExtendsAlongLastVectorThenReturns)
+{
+	Sim s;
+	loseBeacon(s, 0.10f, 0.f);           // beacon was north
+	s.run(0.40f + 1.70f);                // through COAST and the 1.63 s PREDICT
+	Output out = s.step();
+	ASSERT_EQ(out.state, State::SEEK);
+	// outbound target = pred (0.10 north) + 0.8 * 0.0903 = 0.172 north -> offset driving the PID is larger than pred
+	EXPECT_NEAR(out.offset(0), 0.10f + 0.8f * 0.0903f, 0.01f);
+	EXPECT_GT(out.vel_sp(0), 0.f);
+	// after half the seek time without reaching it, head back to pred
+	out = s.run(2.1f);
+	EXPECT_EQ(out.state, State::SEEK);
+	EXPECT_NEAR(out.offset(0), 0.10f, 0.01f);
+	// then give up
+	out = s.run(2.0f);
+	EXPECT_EQ(out.state, State::LOST);
+	EXPECT_FALSE(out.active);
+}
+
+TEST(TargetHoldCore, SeekTurnsBackWhenOutboundPointReached)
+{
+	Sim s;
+	loseBeacon(s, 0.10f, 0.f);
+	s.run(2.10f);
+	ASSERT_EQ(s.core.state(), State::SEEK);
+	// teleport the vehicle onto the outbound point
+	s.in.x += 0.10f + 0.8f * 0.0903f;
+	const Output out = s.step();
+	EXPECT_NEAR(out.offset(0), -0.8f * 0.0903f, 0.01f);   // now aiming back at pred
+}
+
+TEST(TargetHoldCore, SeekIntegratorDecays)
+{
+	Sim s;
+	const Output before = loseBeacon(s, 0.20f, 0.f, 5.f);
+	ASSERT_GT(before.integral(0), 0.01f);
+	s.run(2.10f);
+	ASSERT_EQ(s.core.state(), State::SEEK);
+	const Output out = s.run(2.0f);      // one time constant
+	EXPECT_LT(out.integral(0), before.integral(0) * 0.45f);
+	EXPECT_GT(out.integral(0), before.integral(0) * 0.30f);
+}
+
+TEST(TargetHoldCore, SeekWithUnknownDirectionHoldsAtPrediction)
+{
+	Sim s;
+	loseBeacon(s, 0.005f, 0.f);          // |offset_0| < 1 cm
+	s.run(2.10f);
+	const Output out = s.step();
+	ASSERT_EQ(out.state, State::SEEK);
+	EXPECT_NEAR(out.offset(0), out.pred(0), 1e-3f);
+}
+
+TEST(TargetHoldCore, SeekDisabledGoesStraightToLost)
+{
+	Sim s;
+	s.g.seek_t = 0.f;
+	s.setGains();
+	loseBeacon(s, 0.10f, 0.f);
+	const Output out = s.run(2.10f);
+	EXPECT_EQ(out.state, State::LOST);
+}

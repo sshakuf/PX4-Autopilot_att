@@ -181,6 +181,7 @@ private:
 	static constexpr float CAP_H_LO = 0.2f;   // m
 	static constexpr float CAP_H_HI = 1.0f;   // m
 	static constexpr float CARRIED_T = 0.5f;  // s
+	static constexpr float SEEK_REACHED_M = 0.02f;  // m
 
 	Gains _g{};
 	State _state{State::IDLE};
@@ -212,6 +213,8 @@ private:
 	uint8_t _xy_reset_counter{0};
 	matrix::Vector2f _vel_prev{};        // last commanded velocity (continuity, slew)
 	float _carried_t{0.f};
+	bool _seek_outbound{true};
+	matrix::Vector2f _seek_u{};          // unit vector of _offset_0, zero if unknown
 	matrix::Vector2f _innov{};           // measured - predicted at last reacquire
 	float _innov_t{0.f};                 // s since loss at last reacquire
 };

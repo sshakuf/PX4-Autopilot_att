@@ -89,6 +89,7 @@ void TargetHoldCore::tryReacquire(const Input &in, const Vector2f &offset_meas, 
 		// same target: resume without a reset
 		_innov = innov;
 		_innov_t = t_loss;
+		_loss_kind = LossKind::NONE;
 		setState(State::TRACK, in.now_us);
 		_offset_lpf.reset(offset_meas);
 		_derivative_lpf.reset(Vector2f{});
@@ -101,6 +102,7 @@ void TargetHoldCore::tryReacquire(const Input &in, const Vector2f &offset_meas, 
 		// a different (or badly predicted) target: new capture
 		_innov = innov;
 		_innov_t = t_loss;
+		_loss_kind = LossKind::NONE;
 		enterTrack(in, offset_meas, height_est);
 	}
 
@@ -309,7 +311,16 @@ Output TargetHoldCore::update(const Input &in)
 			}
 
 		} else if (_state == State::PREDICT && tState(in.now_us) >= predictTime(height_est, _g)) {
-			// SEEK is wired in Task 7; until then PREDICT gives up
+			if (_g.seek_t <= FLT_EPSILON) {
+				toLost(in.now_us);
+
+			} else {
+				setState(State::SEEK, in.now_us);
+				_seek_outbound = true;
+				_seek_u = (_offset_0.norm() >= 0.01f) ? Vector2f(_offset_0.unit_or_zero()) : Vector2f{};
+			}
+
+		} else if (_state == State::SEEK && tState(in.now_us) >= _g.seek_t) {
 			toLost(in.now_us);
 		}
 
@@ -389,6 +400,19 @@ Output TargetHoldCore::update(const Input &in)
 		out.pred = _pred_offset;
 		out.loss_kind = _loss_kind;
 		out.pred_sigma = 0.025f + _g.dr_bias * (float)(in.now_us - _loss_us) * 1e-6f;
+
+		if (_state == State::SEEK && _seek_u.norm() > 0.5f) {
+			const float d_ext = _g.seek_ext * halfFootprintNarrow(height_est);
+			const Vector2f to_seek = _pred_offset + _seek_u * d_ext;
+
+			if (_seek_outbound && (to_seek.norm() < SEEK_REACHED_M || tState(in.now_us) >= 0.5f * _g.seek_t)) {
+				_seek_outbound = false;
+			}
+
+			if (_seek_outbound) {
+				offset_ctrl = to_seek;
+			}
+		}
 	}
 
 	out.offset = offset_ctrl;
