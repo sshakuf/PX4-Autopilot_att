@@ -66,6 +66,26 @@ void TargetHoldCore::reset()
 	_loss_kind = LossKind::NONE;
 	_use_pos = false;
 	_vel_prev.zero();
+	_carried_t = 0.f;
+}
+
+void TargetHoldCore::toLost(const uint64_t now_us)
+{
+	reset();
+	_state = State::LOST;
+	_state_enter_us = now_us;
+}
+
+float TargetHoldCore::velCap(const float h, const float hs) const
+{
+	const float f = math::constrain((h - CAP_H_LO) / (CAP_H_HI - CAP_H_LO), 0.f, 1.f);
+	return _g.vlow + f * (_g.vmax * hs - _g.vlow);
+}
+
+float TargetHoldCore::accCap(const float h) const
+{
+	const float f = math::constrain((h - CAP_H_LO) / (CAP_H_HI - CAP_H_LO), 0.f, 1.f);
+	return _g.alow + f * (_g.ahi - _g.alow);
 }
 
 bool TargetHoldCore::computeOffset(const Input &in, const float height_m, Vector2f &offset_ne) const
@@ -137,9 +157,7 @@ void TargetHoldCore::onLoss(const Input &in, const bool flow_ok)
 
 	if (_g.coast_t <= FLT_EPSILON || !flow_ok) {
 		// recovery disabled, or nothing to dead-reckon with: today's behaviour
-		reset();
-		_state = State::LOST;
-		_state_enter_us = in.now_us;
+		toLost(in.now_us);
 		return;
 	}
 
@@ -243,17 +261,13 @@ Output TargetHoldCore::update(const Input &in)
 	case State::PREDICT:
 		if (shadow || !flow_ok) {
 			// sticks, disarm, flag off, or nothing to dead-reckon with
-			reset();
-			_state = State::LOST;
-			_state_enter_us = in.now_us;
+			toLost(in.now_us);
 			break;
 		}
 
 		if (_state == State::COAST && tState(in.now_us) >= _g.coast_t) {
 			if (_g.pred_t <= FLT_EPSILON) {
-				reset();
-				_state = State::LOST;
-				_state_enter_us = in.now_us;
+				toLost(in.now_us);
 
 			} else {
 				setState(State::PREDICT, in.now_us);
@@ -261,9 +275,7 @@ Output TargetHoldCore::update(const Input &in)
 
 		} else if (_state == State::PREDICT && tState(in.now_us) >= predictTime(height_est, _g)) {
 			// SEEK is wired in Task 7; until then PREDICT gives up
-			reset();
-			_state = State::LOST;
-			_state_enter_us = in.now_us;
+			toLost(in.now_us);
 		}
 
 		break;
@@ -380,11 +392,44 @@ Output TargetHoldCore::update(const Input &in)
 
 	out.vsp_raw = vel_cmd;
 
-	if (vel_cmd.norm() > vmax) {
+	const bool limits_active = recovering || _g.lim_en;
+	out.limits_active = limits_active;
+
+	if (limits_active) {
+		const float vcap = math::max(velCap(height_est, hs), 0.05f);
+
+		if (vel_cmd.norm() > vcap) {
+			vel_cmd = vel_cmd.unit_or_zero() * vcap;
+		}
+
+		const float dv_max = accCap(height_est) * dt;
+		const Vector2f dv = vel_cmd - _vel_prev;
+
+		if (dv.norm() > dv_max) {
+			vel_cmd = _vel_prev + dv.unit_or_zero() * dv_max;
+		}
+
+	} else if (vel_cmd.norm() > vmax) {
 		vel_cmd = vel_cmd.unit_or_zero() * vmax;
 	}
 
-	// caps and slew arrive in Task 5
+	if (recovering && height_est < _g.h_min) {
+		// too low for any lateral manoeuvre: hold on flow, keep the timers running
+		vel_cmd.zero();
+	}
+
+	// carried-away flag: EKF velocity opposing the command faster than the cap
+	if (_state == State::TRACK && flow_ok) {
+		const Vector2f v = vehicleVel(in);
+		const bool opposing = (v.dot(vel_cmd) < 0.f) && (v.norm() > velCap(height_est, hs));
+		_carried_t = opposing ? _carried_t + dt : 0.f;
+
+	} else {
+		_carried_t = 0.f;
+	}
+
+	out.carried = _carried_t >= CARRIED_T;
+
 	_vel_prev = vel_cmd;
 	out.vel_sp = vel_cmd;
 	out.integral = _integral;

@@ -151,6 +151,8 @@ public:
 	Output update(const Input &in);
 	void reset();
 	State state() const { return _state; }
+	float velCap(float h, float hs) const;
+	float accCap(float h) const;
 
 	static constexpr float TAN_HALF_FOV_Y = 0.4515f;   // tan(24.3 deg), narrow image axis
 	static float halfFootprintNarrow(float h) { return h * TAN_HALF_FOV_Y; }
@@ -164,6 +166,7 @@ private:
 	void setState(State s, uint64_t now_us);
 	float tState(uint64_t now_us) const { return (float)(now_us - _state_enter_us) * 1e-6f; }
 	void onLoss(const Input &in, bool flow_ok);
+	void toLost(uint64_t now_us);
 	matrix::Vector2f vehicleVel(const Input &in) const { return matrix::Vector2f(in.vx, in.vy); }
 
 	static constexpr float TAU_LPF = 0.08f;              // s, 1/(2*pi*2 Hz)
@@ -174,6 +177,9 @@ private:
 	static constexpr float MIN_HEIGHT = 0.1f;            // m, projection clamp
 	static constexpr float HEIGHT_SCALE_LPF_HZ = 0.5f;
 	static constexpr float MIN_DOWN_COMPONENT = 0.3f;
+	static constexpr float CAP_H_LO = 0.2f;   // m
+	static constexpr float CAP_H_HI = 1.0f;   // m
+	static constexpr float CARRIED_T = 0.5f;  // s
 
 	Gains _g{};
 	State _state{State::IDLE};
@@ -204,6 +210,7 @@ private:
 	bool _use_pos{false};
 	uint8_t _xy_reset_counter{0};
 	matrix::Vector2f _vel_prev{};        // last commanded velocity (continuity, slew)
+	float _carried_t{0.f};
 };
 
 } // namespace target_hold

@@ -413,3 +413,93 @@ TEST(TargetHoldCore, PredictionSigmaGrowsWithTime)
 	const Output b = s.run(1.0f);
 	EXPECT_NEAR(b.pred_sigma - a.pred_sigma, 0.04f, 0.005f);
 }
+
+TEST(TargetHoldCore, RecoveryVelocityCappedAtLowHeight)
+{
+	Sim s;
+	s.g.p = 5.f;   // make the raw command large
+	s.setGains();
+	loseBeacon(s, 0.25f, 0.f);
+	const Output out = s.run(1.0f);
+	EXPECT_TRUE(out.limits_active);
+	EXPECT_LE(out.vel_sp.norm(), 0.15f + 1e-3f);
+	EXPECT_GT(out.vsp_raw.norm(), 0.15f);
+}
+
+TEST(TargetHoldCore, RecoveryAccelerationIsSlewLimited)
+{
+	Sim s;
+	s.g.p = 5.f;
+	s.setGains();
+	s.beacon(0.0f, 0.f);           // centred: command ~0 before loss
+	s.run(1.f);
+	s.frozenLowScore(5);
+	s.step();
+	s.step();
+	// jump the prediction by moving the EKF position 0.2 m south (target now 0.2 m north)
+	s.in.x -= 0.2f;
+	const Output a = s.step();
+	const Output b = s.step();
+	// 0.5 m/s^2 * 0.01 s = 0.005 m/s per cycle at 0.2 m
+	EXPECT_LE((b.vel_sp - a.vel_sp).norm(), 0.005f + 1e-4f);
+	EXPECT_LE(a.vel_sp.norm(), 0.005f + 1e-4f);
+}
+
+TEST(TargetHoldCore, TrackLimitsOnlyWhenEnabled)
+{
+	Sim s;
+	s.g.p = 5.f;
+	s.setGains();
+	s.beacon(0.25f, 0.f);
+	Output out = s.step();
+	EXPECT_FALSE(out.limits_active);
+	EXPECT_GT(out.vel_sp.norm(), 0.15f);   // vmax*hs = 0.2 applies, not the 0.15 cap
+
+	Sim t;
+	t.g.p = 5.f;
+	t.g.lim_en = true;
+	t.setGains();
+	t.beacon(0.25f, 0.f);
+	out = t.run(1.f);
+	EXPECT_TRUE(out.limits_active);
+	EXPECT_LE(out.vel_sp.norm(), 0.15f + 1e-3f);
+}
+
+TEST(TargetHoldCore, CapsScaleWithHeight)
+{
+	Gains g{};
+	TargetHoldCore core;
+	core.setGains(g);
+	EXPECT_NEAR(core.velCap(0.2f, 0.4f), 0.15f, 1e-4f);
+	EXPECT_NEAR(core.velCap(1.0f, 1.0f), 0.5f, 1e-4f);
+	EXPECT_NEAR(core.velCap(0.6f, 0.8f), 0.15f + 0.5f * (0.5f * 0.8f - 0.15f), 1e-3f);
+	EXPECT_NEAR(core.accCap(0.2f), 0.5f, 1e-4f);
+	EXPECT_NEAR(core.accCap(1.0f), 1.5f, 1e-4f);
+	EXPECT_NEAR(core.accCap(0.6f), 1.0f, 1e-3f);
+}
+
+TEST(TargetHoldCore, BelowMinHeightRecoveryHoldsOnFlow)
+{
+	Sim s;
+	s.in.height_m = 0.08f;
+	s.in.baro_z = -0.08f;
+	loseBeacon(s, 0.05f, 0.f);
+	const Output out = s.run(0.5f);
+	EXPECT_TRUE(out.active);
+	EXPECT_FLOAT_EQ(out.vel_sp(0), 0.f);
+	EXPECT_FLOAT_EQ(out.vel_sp(1), 0.f);
+}
+
+TEST(TargetHoldCore, CarriedFlagWhenVelocityOpposesCommand)
+{
+	Sim s;
+	s.beacon(0.20f, 0.f);      // command north
+	s.in.vx = -0.3f;           // dragged south faster than the cap
+	Output out = s.run(0.3f);
+	EXPECT_FALSE(out.carried);
+	out = s.run(0.4f);
+	EXPECT_TRUE(out.carried);
+	s.in.vx = 0.f;
+	out = s.step();
+	EXPECT_FALSE(out.carried);
+}
