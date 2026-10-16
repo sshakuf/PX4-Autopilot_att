@@ -110,6 +110,17 @@ private:
 		(ParamFloat<px4::params::DF_TGT_OFS_Y>) _param_df_tgt_ofs_y,
 		(ParamInt<px4::params::DF_TGT_MIN_SCR>) _param_df_tgt_min_scr,
 		(ParamFloat<px4::params::DF_TGT_H_REF>) _param_df_tgt_h_ref,
-		(ParamFloat<px4::params::DF_TGT_H_K>) _param_df_tgt_h_k
+		(ParamFloat<px4::params::DF_TGT_H_K>) _param_df_tgt_h_k,
+		(ParamInt<px4::params::DF_TGT_SCR_LO>) _param_df_tgt_scr_lo,
+		(ParamFloat<px4::params::DF_TGT_COAST_T>) _param_df_tgt_coast_t,
+		(ParamFloat<px4::params::DF_TGT_PRED_T>) _param_df_tgt_pred_t,
+		(ParamFloat<px4::params::DF_TGT_DR_BIAS>) _param_df_tgt_dr_bias,
+		(ParamFloat<px4::params::DF_TGT_SEEK_T>) _param_df_tgt_seek_t,
+		(ParamFloat<px4::params::DF_TGT_SEEK_EXT>) _param_df_tgt_seek_ext,
+		(ParamFloat<px4::params::DF_TGT_VLOW>) _param_df_tgt_vlow,
+		(ParamFloat<px4::params::DF_TGT_ALOW>) _param_df_tgt_alow,
+		(ParamFloat<px4::params::DF_TGT_AHI>) _param_df_tgt_ahi,
+		(ParamInt<px4::params::DF_TGT_LIM_EN>) _param_df_tgt_lim_en,
+		(ParamFloat<px4::params::DF_TGT_H_MIN>) _param_df_tgt_h_min
 	)
 };

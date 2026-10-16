@@ -50,7 +50,17 @@ void TargetHold::loadGains()
 	g.min_scr = _param_df_tgt_min_scr.get();
 	g.h_ref = _param_df_tgt_h_ref.get();
 	g.h_k = _param_df_tgt_h_k.get();
-	// recovery parameters are wired in Task 9
+	g.scr_lo = _param_df_tgt_scr_lo.get();
+	g.coast_t = _param_df_tgt_coast_t.get();
+	g.pred_t = _param_df_tgt_pred_t.get();
+	g.dr_bias = _param_df_tgt_dr_bias.get();
+	g.seek_t = _param_df_tgt_seek_t.get();
+	g.seek_ext = _param_df_tgt_seek_ext.get();
+	g.vlow = _param_df_tgt_vlow.get();
+	g.alow = _param_df_tgt_alow.get();
+	g.ahi = _param_df_tgt_ahi.get();
+	g.lim_en = _param_df_tgt_lim_en.get() != 0;
+	g.h_min = _param_df_tgt_h_min.get();
 	_core.setGains(g);
 }
 
@@ -123,7 +133,20 @@ void TargetHold::publishStatus(const Output &out)
 	status.vel_cmd_e = out.vel_sp(1);
 	status.integral_n = out.integral(0);
 	status.integral_e = out.integral(1);
-	// new fields are added in Task 9
+	status.state = (uint8_t)out.state;
+	status.t_state = out.t_state;
+	status.loss_kind = (uint8_t)out.loss_kind;
+	status.pred_n = out.pred(0);
+	status.pred_e = out.pred(1);
+	status.pred_sigma = out.pred_sigma;
+	status.innov_n = out.innov(0);
+	status.innov_e = out.innov(1);
+	status.innov_t = out.innov_t;
+	status.vsp_raw_n = out.vsp_raw(0);
+	status.vsp_raw_e = out.vsp_raw(1);
+	status.integ_frozen = out.integ_frozen;
+	status.carried = out.carried;
+	status.limits_active = out.limits_active;
 	status.timestamp = hrt_absolute_time();
 	_status_pub.publish(status);
 }

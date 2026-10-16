@@ -206,3 +206,178 @@ PARAM_DEFINE_FLOAT(DF_TGT_H_REF, 0.5f);
  * @group Multicopter Position Control
  */
 PARAM_DEFINE_FLOAT(DF_TGT_H_K, 0.3f);
+
+/**
+ * Target hold: spot score below which the beacon is lost
+ *
+ * Hysteresis partner of DF_TGT_MIN_SCR. Tracking engages at MIN_SCR; once
+ * tracking, frames with a score in [SCR_LO, MIN_SCR) are still used, and two
+ * consecutive reports below SCR_LO declare the beacon lost. log_128 showed the
+ * score stepping 127 -> 59 -> 5 as the spot left the frame; the old single
+ * threshold reset the controller on the first of those frames.
+ *
+ * @min 0
+ * @max 255
+ * @group Multicopter Position Control
+ */
+PARAM_DEFINE_INT32(DF_TGT_SCR_LO, 40);
+
+/**
+ * Target hold: coast time after beacon loss
+ *
+ * After a loss the controller keeps commanding toward the last known beacon
+ * offset, propagated with the EKF velocity and with the integrator frozen, for
+ * this long before entering the longer PREDICT phase. Covers the ~100 ms camera
+ * dropouts seen in log_128 (7 of 9 losses) with margin and one half-period of
+ * the 2.25 Hz body-tilt mode, so tilt-induced edge losses come back by
+ * themselves. 0 disables COAST and PREDICT: the controller resets on loss as
+ * before.
+ *
+ * @unit s
+ * @min 0.0
+ * @max 2.0
+ * @decimal 2
+ * @increment 0.05
+ * @group Multicopter Position Control
+ */
+PARAM_DEFINE_FLOAT(DF_TGT_COAST_T, 0.35f);
+
+/**
+ * Target hold: maximum dead-reckoning time after loss
+ *
+ * Upper clamp of the PREDICT window. The actual window is
+ * (h * tan(24.3 deg) - 0.025) / DF_TGT_DR_BIAS, clamped to [1, this]: about
+ * 1.6 s at 0.2 m, 5 s from 0.5 m up. 0 skips PREDICT.
+ *
+ * @unit s
+ * @min 0.0
+ * @max 10.0
+ * @decimal 1
+ * @increment 0.5
+ * @group Multicopter Position Control
+ */
+PARAM_DEFINE_FLOAT(DF_TGT_PRED_T, 5.0f);
+
+/**
+ * Target hold: assumed dead-reckoning velocity bias
+ *
+ * Sets how fast the prediction error is assumed to grow (sigma = 0.025 m +
+ * bias * t). Used for the PREDICT window and the reacquire gate. Estimate from
+ * flow scale error at 0.2 m while being carried at 0.3 m/s; calibrate from the
+ * logged innov_n/e vs innov_t after the occlusion flight tests.
+ *
+ * @unit m/s
+ * @min 0.005
+ * @max 0.5
+ * @decimal 3
+ * @increment 0.005
+ * @group Multicopter Position Control
+ */
+PARAM_DEFINE_FLOAT(DF_TGT_DR_BIAS, 0.04f);
+
+/**
+ * Target hold: seek time after the prediction window
+ *
+ * Duration of SEEK: outbound along the last known beacon vector by
+ * DF_TGT_SEEK_EXT, then back to the predicted point, then LOST. 0 disables
+ * SEEK.
+ *
+ * @unit s
+ * @min 0.0
+ * @max 10.0
+ * @decimal 1
+ * @increment 0.5
+ * @group Multicopter Position Control
+ */
+PARAM_DEFINE_FLOAT(DF_TGT_SEEK_T, 4.0f);
+
+/**
+ * Target hold: seek extension as a fraction of the half-footprint
+ *
+ * How far past the predicted beacon point SEEK flies along the last known
+ * vector, as a fraction of the narrow-axis half-footprint h * tan(24.3 deg)
+ * (7 cm at 0.2 m, 18 cm at 0.5 m with 0.8).
+ *
+ * @min 0.0
+ * @max 2.0
+ * @decimal 2
+ * @increment 0.1
+ * @group Multicopter Position Control
+ */
+PARAM_DEFINE_FLOAT(DF_TGT_SEEK_EXT, 0.8f);
+
+/**
+ * Target hold: velocity cap at 0.2 m height
+ *
+ * Recovery states (and TRACK when DF_TGT_LIM_EN) cap the velocity setpoint
+ * here at 0.2 m, scaling linearly to DF_TGT_VMAX * height scale at 1.0 m. A
+ * 0.5 m/s step excites a 34 cm swing of the 0.23 Hz rope mode (log_128).
+ *
+ * @unit m/s
+ * @min 0.05
+ * @max 1.0
+ * @decimal 2
+ * @increment 0.05
+ * @group Multicopter Position Control
+ */
+PARAM_DEFINE_FLOAT(DF_TGT_VLOW, 0.15f);
+
+/**
+ * Target hold: acceleration cap at 0.2 m height
+ *
+ * Slew limit on the velocity setpoint at 0.2 m, scaling linearly to
+ * DF_TGT_AHI at 1.0 m. Horizontal thrust tilts the body about its hook
+ * (median 8.8 deg while tracking in log_128, toward the beacon 96% of the
+ * time), which shrinks the camera footprint on the beacon side. 0.5 m/s^2
+ * is about 3 deg of quasi-static tilt.
+ *
+ * @unit m/s^2
+ * @min 0.1
+ * @max 5.0
+ * @decimal 2
+ * @increment 0.1
+ * @group Multicopter Position Control
+ */
+PARAM_DEFINE_FLOAT(DF_TGT_ALOW, 0.5f);
+
+/**
+ * Target hold: acceleration cap at 1.0 m height and above
+ *
+ * See DF_TGT_ALOW.
+ *
+ * @unit m/s^2
+ * @min 0.1
+ * @max 10.0
+ * @decimal 2
+ * @increment 0.1
+ * @group Multicopter Position Control
+ */
+PARAM_DEFINE_FLOAT(DF_TGT_AHI, 1.5f);
+
+/**
+ * Target hold: apply the velocity/acceleration caps while tracking
+ *
+ * The caps always apply during COAST/PREDICT/SEEK. Enable to apply them in
+ * normal tracking too, to test whether limiting the thrust-induced tilt near
+ * the ground lowers the beacon loss rate.
+ *
+ * @boolean
+ * @group Multicopter Position Control
+ */
+PARAM_DEFINE_INT32(DF_TGT_LIM_EN, 0);
+
+/**
+ * Target hold: minimum height for recovery manoeuvres
+ *
+ * Below this height the recovery states command zero velocity (hold on flow)
+ * and only run their timers: a 10 deg tilt dips the low edge of the body by
+ * several centimetres.
+ *
+ * @unit m
+ * @min 0.0
+ * @max 0.5
+ * @decimal 2
+ * @increment 0.01
+ * @group Multicopter Position Control
+ */
+PARAM_DEFINE_FLOAT(DF_TGT_H_MIN, 0.10f);
