@@ -240,6 +240,7 @@ Output TargetHoldCore::update(const Input &in)
 		break;
 
 	case State::COAST:
+	case State::PREDICT:
 		if (shadow || !flow_ok) {
 			// sticks, disarm, flag off, or nothing to dead-reckon with
 			reset();
@@ -248,8 +249,18 @@ Output TargetHoldCore::update(const Input &in)
 			break;
 		}
 
-		if (tState(in.now_us) >= _g.coast_t) {
-			// PREDICT is wired in Task 4; until then COAST gives up
+		if (_state == State::COAST && tState(in.now_us) >= _g.coast_t) {
+			if (_g.pred_t <= FLT_EPSILON) {
+				reset();
+				_state = State::LOST;
+				_state_enter_us = in.now_us;
+
+			} else {
+				setState(State::PREDICT, in.now_us);
+			}
+
+		} else if (_state == State::PREDICT && tState(in.now_us) >= predictTime(height_est, _g)) {
+			// SEEK is wired in Task 7; until then PREDICT gives up
 			reset();
 			_state = State::LOST;
 			_state_enter_us = in.now_us;
@@ -315,8 +326,16 @@ Output TargetHoldCore::update(const Input &in)
 		derivative_f = _derivative_lpf.getState();
 
 	} else {
-		// propagate the prediction (Task 4 adds the position-based form)
-		_pred_offset -= vehicleVel(in) * dt;
+		// propagate the prediction: absolute target position when the EKF has
+		// one (survives resets via delta_xy), else integrate the velocity
+		if (_use_pos && in.xy_valid && PX4_ISFINITE(in.x) && PX4_ISFINITE(in.y)) {
+			_pred_offset = _p_target - Vector2f(in.x, in.y);
+
+		} else {
+			_pred_offset -= vehicleVel(in) * dt;
+			_use_pos = false;
+		}
+
 		offset_ctrl = _pred_offset;     // no low-pass, no D on a prediction
 		out.pred = _pred_offset;
 		out.loss_kind = _loss_kind;

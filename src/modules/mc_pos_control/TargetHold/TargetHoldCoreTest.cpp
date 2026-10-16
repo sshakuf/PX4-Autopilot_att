@@ -334,3 +334,82 @@ TEST(TargetHoldCore, FlowVelocityInvalidDuringRecoveryGoesToLostImmediately)
 	EXPECT_FALSE(out.active);
 	EXPECT_TRUE(PX4_ISFINITE(out.vel_sp(0)));
 }
+
+// enter COAST from a steady track at ground offset (n, e); returns the last TRACK output
+static Output loseBeacon(Sim &s, float n, float e, float settle_s = 1.f)
+{
+	s.beacon(n, e);
+	const Output before = s.run(settle_s);
+	s.frozenLowScore(5);
+	s.step();
+	s.step();
+	EXPECT_EQ(s.core.state(), State::COAST);
+	return before;
+}
+
+TEST(TargetHoldCore, CoastBecomesPredictAndLastsPredictTime)
+{
+	Sim s;
+	s.g.seek_t = 0.f;   // SEEK wired in Task 7; PREDICT -> LOST
+	s.setGains();
+	loseBeacon(s, 0.10f, 0.f);
+	Output out = s.run(0.40f);
+	EXPECT_EQ(out.state, State::PREDICT);
+	EXPECT_TRUE(out.active);
+	EXPECT_TRUE(out.integ_frozen);
+	out = s.run(1.50f);                    // 1.63 s predict window at 0.2 m
+	EXPECT_EQ(out.state, State::PREDICT);
+	out = s.run(0.30f);
+	EXPECT_EQ(out.state, State::LOST);
+	EXPECT_FALSE(out.active);
+}
+
+TEST(TargetHoldCore, MovingTowardTargetShrinksPredictedOffset)
+{
+	// Review Focus 1: propagation sign. Vehicle flies north 0.05 m during
+	// recovery; the predicted offset to a target 0.10 m north must drop to 0.05.
+	Sim s;
+	loseBeacon(s, 0.10f, 0.f);
+	s.in.vx = 0.1f;
+
+	for (int k = 0; k < 50; k++) {       // 0.5 s at 0.1 m/s = 0.05 m
+		s.in.x += 0.1f * 0.01f;
+		s.step();
+	}
+
+	const Output out = s.step();
+	EXPECT_NEAR(out.pred(0), 0.05f, 0.012f);
+	EXPECT_GT(out.vel_sp(0), 0.f);       // still pushing north
+}
+
+TEST(TargetHoldCore, VelocityIntegrationWhenPositionInvalid)
+{
+	Sim s;
+	s.in.xy_valid = false;
+	loseBeacon(s, 0.10f, 0.f);
+	s.in.vx = 0.1f;
+	s.run(0.5f);
+	const Output out = s.step();
+	EXPECT_NEAR(out.pred(0), 0.05f, 0.012f);
+}
+
+TEST(TargetHoldCore, EkfPositionResetDoesNotMoveThePrediction)
+{
+	Sim s;
+	loseBeacon(s, 0.10f, 0.f);
+	const Output before = s.step();
+	s.in.x += 1.0f;                         // estimator jumped 1 m north
+	s.in.delta_xy = Vector2f(1.0f, 0.f);
+	s.in.xy_reset_counter++;
+	const Output out = s.step();
+	EXPECT_NEAR(out.pred(0), before.pred(0), 0.005f);
+}
+
+TEST(TargetHoldCore, PredictionSigmaGrowsWithTime)
+{
+	Sim s;
+	loseBeacon(s, 0.10f, 0.f);
+	const Output a = s.step();
+	const Output b = s.run(1.0f);
+	EXPECT_NEAR(b.pred_sigma - a.pred_sigma, 0.04f, 0.005f);
+}
