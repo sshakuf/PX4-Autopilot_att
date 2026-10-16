@@ -169,6 +169,9 @@ void IrCam::handleFrame(const MspV2Parser::Frame &frame)
 
 	if (count == 0) {
 		_spot_reports_empty++;
+		// keep the last dx/dy frozen for the ground display, but zero the score so
+		// the heartbeat republish fails the core's score test and loss is declared
+		_spot_score = 0;
 		return;
 	}
 
@@ -235,6 +238,8 @@ void IrCam::handleFrame(const MspV2Parser::Frame &frame)
 
 	} else {
 		_spots_not_valid++;
+		// same as an empty report: dx/dy stay frozen, the score does not
+		_spot_score = 0;
 	}
 }
 
