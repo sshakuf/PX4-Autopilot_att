@@ -216,6 +216,9 @@ PARAM_DEFINE_FLOAT(DF_TGT_H_K, 0.3f);
  * score stepping 127 -> 59 -> 5 as the spot left the frame; the old single
  * threshold reset the controller on the first of those frames.
  *
+ * Must be <= DF_TGT_MIN_SCR: otherwise the tolerance band is empty and loss is
+ * declared as soon as the score drops below MIN_SCR.
+ *
  * @min 0
  * @max 255
  * @group Multicopter Position Control
