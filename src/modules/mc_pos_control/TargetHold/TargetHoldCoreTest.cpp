@@ -17,6 +17,7 @@ struct Sim {
 	Gains g{};
 	Input in{};
 	uint64_t t{1000000};
+	bool bump_report{true};   // false: step() re-delivers the previous report (same timestamp)
 
 	Sim()
 	{
@@ -72,7 +73,7 @@ struct Sim {
 		t += (uint64_t)(dt * 1e6f);
 		in.now_us = t;
 		in.dt = dt;
-		in.report.timestamp = t;   // every step delivers a report (frame or heartbeat)
+		if (bump_report) { in.report.timestamp = t; }   // every step delivers a report (frame or heartbeat)
 		return core.update(in);
 	}
 
@@ -256,7 +257,7 @@ TEST(TargetHoldCore, LossWhileSpotNearEdgeIsClassifiedEdge)
 TEST(TargetHoldCore, CoastExpiresAfterCoastTime)
 {
 	Sim s;
-	s.g.pred_t = 0.f;   // no PREDICT yet (Task 4 wires it); COAST -> LOST
+	s.g.pred_t = 0.f;   // no PREDICT yet ; COAST -> LOST
 	s.setGains();
 	s.beacon(0.10f, 0.f);
 	s.step();
@@ -350,7 +351,7 @@ static Output loseBeacon(Sim &s, float n, float e, float settle_s = 1.f, State e
 TEST(TargetHoldCore, CoastBecomesPredictAndLastsPredictTime)
 {
 	Sim s;
-	s.g.seek_t = 0.f;   // SEEK wired in Task 7; PREDICT -> LOST
+	s.g.seek_t = 0.f;   // PREDICT -> LOST
 	s.setGains();
 	loseBeacon(s, 0.10f, 0.f);
 	Output out = s.run(0.40f);
@@ -669,4 +670,108 @@ TEST(TargetHoldCore, CoastTimeZeroReproducesTodaysImmediateReset)
 	EXPECT_EQ(out.state, State::LOST);
 	EXPECT_FALSE(out.active);
 	EXPECT_FLOAT_EQ(out.integral(0), 0.f);
+}
+
+TEST(TargetHoldCore, LossWhileInShadowGoesStraightToLost)
+{
+	Sim s;
+	s.in.enabled = false;   // shadow
+	s.beacon(0.10f, 0.f);
+	s.step();
+	s.frozenLowScore(5);
+	s.step();
+	Output out = s.step();
+	EXPECT_EQ(out.state, State::LOST);
+	EXPECT_FALSE(out.active);
+	out = s.step();   // LOST -> IDLE while the flag is off (existing rule); never commanding
+	EXPECT_TRUE(out.state == State::LOST || out.state == State::IDLE);
+	EXPECT_FALSE(out.active);
+}
+
+TEST(TargetHoldCore, SuspectFrameDoesNotMoveTheFilterOrThePrediction)
+{
+	Sim s;
+	s.beacon(0.10f, 0.f);
+	s.run(1.f);
+	// low-score frame whose angles point at junk (0.10, 0.30)
+	s.in.report.spot_score = 5;
+	s.in.report.angle_y = atan2f(0.30f, s.in.height_m);
+	s.in.report.timestamp = s.t + 10000;   // one new report, then re-delivered
+	s.bump_report = false;
+	Output out{};
+
+	for (int k = 0; k < 10; k++) { out = s.step(); }
+
+	EXPECT_EQ(out.state, State::TRACK);
+	EXPECT_NEAR(out.offset(0), 0.10f, 0.01f);
+	EXPECT_NEAR(out.offset(1), 0.f, 0.01f);
+
+	s.bump_report = true;
+	out = s.step();   // second low frame (new timestamp)
+	EXPECT_EQ(out.state, State::COAST);
+	EXPECT_NEAR(out.pred(0), 0.10f, 0.01f);
+	EXPECT_NEAR(out.pred(1), 0.f, 0.01f);
+}
+
+TEST(TargetHoldCore, AntiWindupUsesTheActiveCap)
+{
+	Sim s;
+	s.g.lim_en = true;
+	s.g.p = 5.f;
+	s.setGains();
+	s.beacon(0.25f, 0.f);
+	const Output out = s.run(20.f);
+	EXPECT_EQ(out.state, State::TRACK);
+	EXPECT_LT(out.integral.norm(), 0.15f);
+	EXPECT_LE(out.vel_sp.norm(), 0.15f + 1e-3f);
+}
+
+TEST(TargetHoldCore, OneLowFrameHeldAcrossManyCyclesIsStillOneFrame)
+{
+	Sim s;
+	s.beacon(0.10f, 0.f);
+	s.step();
+	s.frozenLowScore(5);
+	Output out = s.step();   // new report
+	EXPECT_EQ(out.state, State::TRACK);
+	s.bump_report = false;
+
+	for (int k = 0; k < 10; k++) {
+		out = s.step();
+		EXPECT_EQ(out.state, State::TRACK);
+	}
+
+	s.bump_report = true;
+	out = s.step();   // a second distinct low frame
+	EXPECT_EQ(out.state, State::COAST);
+}
+
+TEST(TargetHoldCore, LostStaysLostWhileEnabledAndArmed)
+{
+	Sim s;
+	s.g.coast_t = 0.f;
+	s.setGains();
+	loseBeacon(s, 0.10f, 0.f, 1.f, State::LOST);
+	s.heartbeat();
+
+	for (int k = 0; k < 200; k++) {
+		const Output out = s.step();
+		EXPECT_EQ(out.state, State::LOST);
+		EXPECT_FALSE(out.active);
+	}
+}
+
+TEST(TargetHoldCore, AntiWindupStopsAtTheActiveCapNotVmax)
+{
+	// raw command (P 0.05 + integral) saturates the 0.15 cap before the 0.20 vmax:
+	// the integrator must stop at ~0.10, not wind up to ~0.15
+	Sim s;
+	s.g.lim_en = true;
+	s.g.i = 0.5f;
+	s.setGains();
+	s.beacon(0.25f, 0.f);
+	const Output out = s.run(20.f);
+	EXPECT_EQ(out.state, State::TRACK);
+	EXPECT_LT(out.integral.norm(), 0.12f) << "I=" << out.integral.norm();
+	EXPECT_LE(out.vel_sp.norm(), 0.15f + 1e-3f);
 }

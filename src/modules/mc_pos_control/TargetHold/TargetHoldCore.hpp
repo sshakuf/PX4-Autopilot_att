@@ -56,6 +56,7 @@ namespace target_hold
 // Wire contract with the ground station (DEBUG_FLOAT_ARRAY data[7]); do not renumber.
 enum class State : uint8_t { IDLE = 0, TRACK = 1, COAST = 2, PREDICT = 3, SEEK = 4, LOST = 5 };
 enum class LossKind : uint8_t { NONE = 0, DROPOUT = 1, EDGE = 2 };
+static_assert((uint8_t)State::LOST == 5 && (uint8_t)LossKind::EDGE == 2, "wire contract with the ground station");
 
 // Mirrors the DF_TGT_* parameters. Defaults equal the parameter defaults.
 struct Gains {
@@ -165,7 +166,7 @@ private:
 	void enterTrack(const Input &in, const matrix::Vector2f &offset, float height_est);
 	void setState(State s, uint64_t now_us);
 	float tState(uint64_t now_us) const { return (float)(now_us - _state_enter_us) * 1e-6f; }
-	void onLoss(const Input &in, bool flow_ok);
+	void onLoss(const Input &in, bool flow_ok, bool shadow);
 	void toLost(uint64_t now_us);
 	void tryReacquire(const Input &in, const matrix::Vector2f &offset_meas, float height_est);
 	matrix::Vector2f vehicleVel(const Input &in) const { return matrix::Vector2f(in.vx, in.vy); }

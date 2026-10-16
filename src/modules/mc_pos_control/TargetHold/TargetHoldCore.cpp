@@ -168,7 +168,7 @@ void TargetHoldCore::enterTrack(const Input &in, const Vector2f &offset, const f
 	_height_scale = heightScaleRaw(height_est);
 }
 
-void TargetHoldCore::onLoss(const Input &in, const bool flow_ok)
+void TargetHoldCore::onLoss(const Input &in, const bool flow_ok, const bool shadow)
 {
 	_loss_us = in.now_us;
 	_loss_kind = _edge_imminent ? LossKind::EDGE : LossKind::DROPOUT;
@@ -188,8 +188,8 @@ void TargetHoldCore::onLoss(const Input &in, const bool flow_ok)
 		_p_target = Vector2f(in.x, in.y) + _offset_0;
 	}
 
-	if (_g.coast_t <= FLT_EPSILON || !flow_ok) {
-		// recovery disabled, or nothing to dead-reckon with: today's behaviour
+	if (_g.coast_t <= FLT_EPSILON || !flow_ok || shadow) {
+		// recovery disabled, nothing to dead-reckon with, or not allowed to command
 		toLost(in.now_us);
 		return;
 	}
@@ -200,6 +200,11 @@ void TargetHoldCore::onLoss(const Input &in, const bool flow_ok)
 Output TargetHoldCore::update(const Input &in)
 {
 	Output out{};
+
+	if (_state_enter_us == 0) {
+		_state_enter_us = in.now_us;
+	}
+
 	const float dt = math::constrain(in.dt, 0.002f, 0.1f);
 
 	// ---- height: extrapolate from baro while the rangefinder is invalid ----
@@ -257,7 +262,7 @@ Output TargetHoldCore::update(const Input &in)
 	const bool offset_ok = target_valid && in.have_attitude && height_ok && computeOffset(in, height_est, offset_meas);
 
 	// geometric pre-warning: spot near the frame edge
-	if (offset_ok && in.report.frame_width > 0 && in.report.frame_height > 0) {
+	if (offset_ok && !suspect_frame && in.report.frame_width > 0 && in.report.frame_height > 0) {
 		const float nx = fabsf(in.report.dx_px) / (0.5f * (float)in.report.frame_width);
 		const float ny = fabsf(in.report.dy_px) / (0.5f * (float)in.report.frame_height);
 		_edge_imminent = math::max(nx, ny) > EDGE_LATCH_FRACTION;
@@ -289,7 +294,7 @@ Output TargetHoldCore::update(const Input &in)
 
 	case State::TRACK:
 		if (!offset_ok) {
-			onLoss(in, flow_ok);
+			onLoss(in, flow_ok, shadow);
 		}
 
 		break;
@@ -373,21 +378,29 @@ Output TargetHoldCore::update(const Input &in)
 	Vector2f derivative_f{};
 
 	if (_state == State::TRACK) {
-		_offset_lpf.setParameters(dt, 1.f / (2.f * (float)M_PI * OFFSET_LPF_CUTOFF));
-		_offset_lpf.update(offset_meas);
-		offset_ctrl = _offset_lpf.getState();
+		if (suspect_frame) {
+			// tolerated low-score frame: its angles are junk. Coast on the last
+			// good filtered offset; do not feed the filters (they seed the prediction).
+			offset_ctrl = _offset_lpf.getState();
+			derivative_f = _derivative_lpf.getState();
 
-		Vector2f derivative{};
+		} else {
+			_offset_lpf.setParameters(dt, 1.f / (2.f * (float)M_PI * OFFSET_LPF_CUTOFF));
+			_offset_lpf.update(offset_meas);
+			offset_ctrl = _offset_lpf.getState();
 
-		if (_offset_prev_valid) {
-			derivative = (offset_ctrl - _offset_prev) / dt;
+			Vector2f derivative{};
+
+			if (_offset_prev_valid) {
+				derivative = (offset_ctrl - _offset_prev) / dt;
+			}
+
+			_offset_prev = offset_ctrl;
+			_offset_prev_valid = true;
+			_derivative_lpf.setParameters(dt, 1.f / (2.f * (float)M_PI * DERIVATIVE_LPF_CUTOFF));
+			_derivative_lpf.update(derivative);
+			derivative_f = _derivative_lpf.getState();
 		}
-
-		_offset_prev = offset_ctrl;
-		_offset_prev_valid = true;
-		_derivative_lpf.setParameters(dt, 1.f / (2.f * (float)M_PI * DERIVATIVE_LPF_CUTOFF));
-		_derivative_lpf.update(derivative);
-		derivative_f = _derivative_lpf.getState();
 
 	} else {
 		// propagate the prediction: absolute target position when the EKF has
@@ -434,12 +447,15 @@ Output TargetHoldCore::update(const Input &in)
 		return out;
 	}
 
+	const bool limits_active = recovering || _g.lim_en;
+	const float eff_cap = limits_active ? math::min(vmax, math::max(velCap(height_est, hs), 0.05f)) : vmax;
+
 	// ---- integrator: runs in TRACK, frozen in COAST/PREDICT, decays in SEEK ----
 	if (_state == State::TRACK) {
 		if (suspect_frame) {
 			out.integ_frozen = true;
 
-		} else if (vel_cmd.norm() < vmax) {
+		} else if (vel_cmd.norm() < eff_cap) {
 			_integral += offset_ctrl * (_g.i * hs) * dt;
 
 			if (_integral.norm() > _g.ilim && _g.ilim > FLT_EPSILON) {
@@ -457,14 +473,11 @@ Output TargetHoldCore::update(const Input &in)
 
 	out.vsp_raw = vel_cmd;
 
-	const bool limits_active = recovering || _g.lim_en;
 	out.limits_active = limits_active;
 
 	if (limits_active) {
-		const float vcap = math::max(velCap(height_est, hs), 0.05f);
-
-		if (vel_cmd.norm() > vcap) {
-			vel_cmd = vel_cmd.unit_or_zero() * vcap;
+		if (vel_cmd.norm() > eff_cap) {
+			vel_cmd = vel_cmd.unit_or_zero() * eff_cap;
 		}
 
 		const float dv_max = accCap(height_est) * dt;
