@@ -281,6 +281,10 @@ Output TargetHoldCore::update(const Input &in)
 			enterTrack(in, offset_meas, height_est);
 		}
 
+		if (_state == State::LOST && (!in.enabled || !in.armed)) {
+			setState(State::IDLE, in.now_us);
+		}
+
 		break;
 
 	case State::TRACK:

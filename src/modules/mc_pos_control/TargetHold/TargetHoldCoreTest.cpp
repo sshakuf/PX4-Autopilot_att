@@ -336,14 +336,14 @@ TEST(TargetHoldCore, FlowVelocityInvalidDuringRecoveryGoesToLostImmediately)
 }
 
 // enter COAST from a steady track at ground offset (n, e); returns the last TRACK output
-static Output loseBeacon(Sim &s, float n, float e, float settle_s = 1.f)
+static Output loseBeacon(Sim &s, float n, float e, float settle_s = 1.f, State expect = State::COAST)
 {
 	s.beacon(n, e);
 	const Output before = s.run(settle_s);
 	s.frozenLowScore(5);
 	s.step();
 	s.step();
-	EXPECT_EQ(s.core.state(), State::COAST);
+	EXPECT_EQ(s.core.state(), expect);
 	return before;
 }
 
@@ -607,4 +607,66 @@ TEST(TargetHoldCore, SeekDisabledGoesStraightToLost)
 	loseBeacon(s, 0.10f, 0.f);
 	const Output out = s.run(2.10f);
 	EXPECT_EQ(out.state, State::LOST);
+}
+
+TEST(TargetHoldCore, DisarmDuringRecoveryGoesToIdle)
+{
+	Sim s;
+	loseBeacon(s, 0.10f, 0.f);
+	s.in.armed = false;
+	s.step();
+	const Output out = s.step();
+	EXPECT_EQ(out.state, State::IDLE);
+}
+
+TEST(TargetHoldCore, FlagOffDuringRecoveryGoesToIdle)
+{
+	Sim s;
+	loseBeacon(s, 0.10f, 0.f);
+	s.in.enabled = false;
+	s.step();
+	const Output out = s.step();
+	EXPECT_EQ(out.state, State::IDLE);
+	EXPECT_FALSE(out.active);
+}
+
+TEST(TargetHoldCore, FlowInvalidAtLossSkipsRecovery)
+{
+	Sim s;
+	s.beacon(0.10f, 0.f);
+	s.step();
+	s.in.v_xy_valid = false;
+	s.frozenLowScore(5);
+	s.step();
+	const Output out = s.step();
+	EXPECT_EQ(out.state, State::LOST);
+}
+
+TEST(TargetHoldCore, LostReengagesThroughCaptureRadius)
+{
+	Sim s;
+	s.g.coast_t = 0.f;
+	s.setGains();
+	loseBeacon(s, 0.10f, 0.f, 1.f, State::LOST);
+	ASSERT_EQ(s.core.state(), State::LOST);
+	s.beacon(0.10f, 0.f);
+	const Output out = s.step();
+	EXPECT_EQ(out.state, State::TRACK);
+	EXPECT_LT(out.integral(0), 1e-3f);  // zeroed by the capture, plus at most one integration step
+}
+
+TEST(TargetHoldCore, CoastTimeZeroReproducesTodaysImmediateReset)
+{
+	Sim s;
+	s.g.coast_t = 0.f;
+	s.setGains();
+	s.beacon(0.20f, 0.f);
+	const Output before = s.run(5.f);
+	ASSERT_GT(before.integral(0), 0.f);
+	s.frozenLowScore(5);
+	s.step();
+	const Output out = s.step();
+	EXPECT_EQ(out.state, State::LOST);
+	EXPECT_FALSE(out.active);
+	EXPECT_FLOAT_EQ(out.integral(0), 0.f);
 }
