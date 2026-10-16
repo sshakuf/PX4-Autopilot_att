@@ -54,26 +54,22 @@
 #include <uORB/topics/parameter_update.h>
 
 /**
- * TEMPORARY BENCH DIAGNOSTIC -- remove when target-hold tuning is finished.
+ * Ground-station mirror of ir_camera_report (+ target_hold_status) as
+ * DEBUG_FLOAT_ARRAY, gated by DF_IRC_DBG_EN. ir_camera_report is a custom uORB
+ * topic no MAVLink client can subscribe to; this array is how the mission
+ * software on the ground sees the beacon and PX4's hold state.
  *
- * Mirrors every ir_camera_report into debug_array, which the mavlink module
- * streams as DEBUG_FLOAT_ARRAY (50 Hz over USB in MAVLINK_MODE_CONFIG). That
- * makes the report readable by any ground-side MAVLink client -- pymavlink, or
- * MAVSDK via mavlink_direct -- because ir_camera_report is a custom uORB topic
- * that no MAVLink client can subscribe to directly.
- *
- * Set to 0 (or delete the guarded blocks in IrCam.hpp/IrCam.cpp) to remove.
+ * Layout (array_id 0 = beacon only, array_id 1 = beacon + hold state):
+ *   0 dx_px  1 dy_px  2 angle_x  3 angle_y  4 valid  5 spot_id  6 spot_score
+ *   7 state  8 pred_n 9 pred_e   10 t_state 11 loss_kind 12 height
  *
  * One debug_array is used rather than several DEBUG_VECTs on purpose:
  * MavlinkStreamDebugVect does a single _debug_sub.update() per tick and
  * debug_vect has queue depth 1, so back-to-back publications silently drop all
  * but the last. A single array publication has no such race.
  */
-#define IR_CAM_DEBUG_MAVLINK 1
-
-#if IR_CAM_DEBUG_MAVLINK
-# include <uORB/topics/debug_array.h>
-#endif
+#include <uORB/topics/debug_array.h>
+#include <uORB/topics/target_hold_status.h>
 
 #include "MspV2Parser.hpp"
 
@@ -137,11 +133,10 @@ private:
 	uORB::Publication<ir_camera_report_s> _report_pub{ORB_ID(ir_camera_report)};
 	uORB::Subscription _parameter_update_sub{ORB_ID(parameter_update)};
 
-#if IR_CAM_DEBUG_MAVLINK
-	// TEMPORARY BENCH DIAGNOSTIC -- see IR_CAM_DEBUG_MAVLINK above
 	void publishDebugArray(const ir_camera_report_s &report);
 	uORB::Publication<debug_array_s> _debug_array_pub{ORB_ID(debug_array)};
-#endif
+	uORB::Subscription _target_hold_status_sub{ORB_ID(target_hold_status)};
+	target_hold_status_s _hold_status{};
 
 	perf_counter_t _cycle_perf{perf_alloc(PC_ELAPSED, MODULE_NAME": cycle")};
 	perf_counter_t _comms_error_perf{perf_alloc(PC_COUNT, MODULE_NAME": comms errors")};
@@ -152,6 +147,7 @@ private:
 		(ParamFloat<px4::params::DF_IRC_FY>) _param_df_irc_fy,
 		(ParamFloat<px4::params::DF_IRC_CX>) _param_df_irc_cx,
 		(ParamFloat<px4::params::DF_IRC_CY>) _param_df_irc_cy,
-		(ParamFloat<px4::params::DF_IRC_K1>) _param_df_irc_k1
+		(ParamFloat<px4::params::DF_IRC_K1>) _param_df_irc_k1,
+		(ParamInt<px4::params::DF_IRC_DBG_EN>) _param_df_irc_dbg_en
 	)
 };

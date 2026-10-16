@@ -315,19 +315,18 @@ void IrCam::publishReport(hrt_abstime now)
 	_report_pub.publish(report);
 	_last_publish_time = now;
 
-#if IR_CAM_DEBUG_MAVLINK
 	publishDebugArray(report);
-#endif
 }
 
-#if IR_CAM_DEBUG_MAVLINK
 void IrCam::publishDebugArray(const ir_camera_report_s &report)
 {
-	// TEMPORARY BENCH DIAGNOSTIC -- see IR_CAM_DEBUG_MAVLINK in IrCam.hpp.
-	// Ground side reads DEBUG_FLOAT_ARRAY and unpacks data[] by this layout:
-	//   0 dx_px  1 dy_px  2 angle_x  3 angle_y  4 valid  5 spot_id  6 spot_score
-	// NaN angles are passed through unchanged so the receiver can tell
-	// "intrinsics not configured" apart from "angle is genuinely zero".
+	if (_param_df_irc_dbg_en.get() == 0) {
+		return;
+	}
+
+	// Ground side unpacks data[] by this layout (see IrCam.hpp). NaN angles are
+	// passed through so the receiver can tell "intrinsics not configured" apart
+	// from "angle is genuinely zero".
 	debug_array_s dbg{};
 	dbg.id = 0;
 	static constexpr char NAME[] = "IRCAM";
@@ -341,10 +340,22 @@ void IrCam::publishDebugArray(const ir_camera_report_s &report)
 	dbg.data[5] = (float)report.spot_id;
 	dbg.data[6] = (float)report.spot_score;
 
-	dbg.timestamp = hrt_absolute_time();
+	_target_hold_status_sub.update(&_hold_status);
+	const hrt_abstime now = hrt_absolute_time();
+
+	if (_hold_status.timestamp != 0 && now - _hold_status.timestamp < 500_ms) {
+		dbg.id = 1;
+		dbg.data[7] = (float)_hold_status.state;
+		dbg.data[8] = _hold_status.pred_n;
+		dbg.data[9] = _hold_status.pred_e;
+		dbg.data[10] = _hold_status.t_state;
+		dbg.data[11] = (float)_hold_status.loss_kind;
+		dbg.data[12] = _hold_status.height;
+	}
+
+	dbg.timestamp = now;
 	_debug_array_pub.publish(dbg);
 }
-#endif
 
 void IrCam::Run()
 {

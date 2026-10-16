@@ -117,3 +117,18 @@ PARAM_DEFINE_FLOAT(DF_IRC_CY, 480.0f);
  * @group Sensors
  */
 PARAM_DEFINE_FLOAT(DF_IRC_K1, -0.2845f);
+
+/**
+ * IR camera: mirror the beacon report to MAVLink DEBUG_FLOAT_ARRAY
+ *
+ * Publishes every ir_camera_report (and, when available, the target-hold
+ * state from target_hold_status) as debug_array "IRCAM", which the mavlink
+ * module streams as DEBUG_FLOAT_ARRAY. The ground mission software reads the
+ * beacon and PX4's hold/seek state from it. array_id 0 carries data[0..6]
+ * (beacon), array_id 1 adds data[7..12] (state, predicted offset, time in
+ * state, loss kind, height).
+ *
+ * @boolean
+ * @group Sensors
+ */
+PARAM_DEFINE_INT32(DF_IRC_DBG_EN, 1);
