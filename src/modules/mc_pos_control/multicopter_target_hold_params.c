@@ -132,11 +132,13 @@ PARAM_DEFINE_FLOAT(DF_TGT_ILIM, 0.3f);
 PARAM_DEFINE_FLOAT(DF_TGT_MAX_R, 3.0f);
 
 /**
- * IR camera position offset, body X
+ * IR camera position offset, body forward
  *
- * Camera mounting position forward of the vehicle reference point.
+ * Camera mounting position forward of the vehicle reference point
+ * (positive = camera ahead of the point that should sit above the target).
  * Used so "beacon centered" means the vehicle - not the camera - is
- * above the target.
+ * above the target. At the hold point the beacon appears this far
+ * behind the camera, so its forward bearing settles at -atan(ofs/height).
  *
  * @unit m
  * @min -1.0
@@ -144,12 +146,13 @@ PARAM_DEFINE_FLOAT(DF_TGT_MAX_R, 3.0f);
  * @decimal 2
  * @group Multicopter Position Control
  */
-PARAM_DEFINE_FLOAT(DF_TGT_OFS_X, 0.0f);
+PARAM_DEFINE_FLOAT(DF_TGT_OFS_FWD, 0.0f);
 
 /**
- * IR camera position offset, body Y
+ * IR camera position offset, body sideways
  *
- * Camera mounting position right of the vehicle reference point.
+ * Camera mounting position right of the vehicle reference point
+ * (positive = camera to the right of the point that should sit above the target).
  *
  * @unit m
  * @min -1.0
@@ -157,7 +160,7 @@ PARAM_DEFINE_FLOAT(DF_TGT_OFS_X, 0.0f);
  * @decimal 2
  * @group Multicopter Position Control
  */
-PARAM_DEFINE_FLOAT(DF_TGT_OFS_Y, 0.0f);
+PARAM_DEFINE_FLOAT(DF_TGT_OFS_SIDE, 0.0f);
 
 /**
  * Target hold: minimum beacon spot score

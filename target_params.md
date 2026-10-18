@@ -17,7 +17,7 @@ right:
 | `DF_IRC_DBG_EN` | 1 (default) | Streams the beacon report plus the hold state to the ground as `DEBUG_FLOAT_ARRAY` "IRCAM". If 0, the ground never sees PX4's state and falls back to its 3 s handback timer. |
 
 `DF_IRC_ROT`, the camera intrinsics (`DF_IRC_FX/FY/CX/CY/K1`) and the existing
-`DF_TGT_P / I / D / VMAX / ILIM / MAX_R / OFS_X / OFS_Y / MIN_SCR / H_REF / H_K`
+`DF_TGT_P / I / D / VMAX / ILIM / MAX_R / OFS_FWD / OFS_SIDE / MIN_SCR / H_REF / H_K`
 keep their meaning and values.
 
 ## New parameters (`DF_TGT_` group)

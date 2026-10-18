@@ -45,8 +45,8 @@ void TargetHold::loadGains()
 	g.vmax = _param_df_tgt_vmax.get();
 	g.ilim = _param_df_tgt_ilim.get();
 	g.max_r = _param_df_tgt_max_r.get();
-	g.ofs_x = _param_df_tgt_ofs_x.get();
-	g.ofs_y = _param_df_tgt_ofs_y.get();
+	g.ofs_x = _param_df_tgt_ofs_fwd.get();
+	g.ofs_y = _param_df_tgt_ofs_side.get();
 	g.min_scr = _param_df_tgt_min_scr.get();
 	g.h_ref = _param_df_tgt_h_ref.get();
 	g.h_k = _param_df_tgt_h_k.get();
