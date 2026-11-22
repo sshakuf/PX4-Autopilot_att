@@ -54,3 +54,5 @@ px4_add_module(
 		px4_work_queue
 		SlewRate
 )
+
+px4_add_unit_gtest(SRC YawPriorityAllocationTest.cpp LINKLIBS mathlib)
