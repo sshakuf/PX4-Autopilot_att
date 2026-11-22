@@ -349,13 +349,27 @@ void IrCam::publishDebugArray(const ir_camera_report_s &report)
 	const hrt_abstime now = hrt_absolute_time();
 
 	if (_hold_status.timestamp != 0 && now - _hold_status.timestamp < 500_ms) {
-		dbg.id = 1;
+		dbg.id = 2;
 		dbg.data[7] = (float)_hold_status.state;
 		dbg.data[8] = _hold_status.pred_n;
 		dbg.data[9] = _hold_status.pred_e;
 		dbg.data[10] = _hold_status.t_state;
 		dbg.data[11] = (float)_hold_status.loss_kind;
 		dbg.data[12] = _hold_status.height;
+		// Layout 2: the controller's own estimate (hold error and beacon ground position, NED)
+		// plus the yaw it was computed with, so the ground can show it nose-up.
+		dbg.data[13] = _hold_status.offset_n;
+		dbg.data[14] = _hold_status.offset_e;
+		dbg.data[15] = _hold_status.beacon_n;
+		dbg.data[16] = _hold_status.beacon_e;
+		_vehicle_attitude_sub.update(&_attitude);
+		dbg.data[17] = (_attitude.timestamp != 0 && now - _attitude.timestamp < 500_ms)
+			       ? matrix::Eulerf(matrix::Quatf(_attitude.q)).psi() : NAN;
+		dbg.data[18] = _hold_status.active ? 1.f : 0.f;
+		dbg.data[19] = _hold_status.beacon_valid ? 1.f : 0.f;
+		dbg.data[20] = _hold_status.meas_n;
+		dbg.data[21] = _hold_status.meas_e;
+		dbg.data[22] = _hold_status.meas_valid ? 1.f : 0.f;
 	}
 
 	dbg.timestamp = now;

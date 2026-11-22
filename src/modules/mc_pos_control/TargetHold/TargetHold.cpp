@@ -129,6 +129,12 @@ void TargetHold::publishStatus(const Output &out)
 	status.height_scale = out.height_scale;
 	status.offset_n = out.offset(0);
 	status.offset_e = out.offset(1);
+	status.beacon_n = out.beacon(0);
+	status.beacon_e = out.beacon(1);
+	status.beacon_valid = out.beacon_valid;
+	status.meas_n = out.meas(0);
+	status.meas_e = out.meas(1);
+	status.meas_valid = out.meas_valid;
 	status.vel_cmd_n = out.vel_sp(0);
 	status.vel_cmd_e = out.vel_sp(1);
 	status.integral_n = out.integral(0);

@@ -59,9 +59,17 @@
  * topic no MAVLink client can subscribe to; this array is how the mission
  * software on the ground sees the beacon and PX4's hold state.
  *
- * Layout (array_id 0 = beacon only, array_id 1 = beacon + hold state):
+ * Layout (array_id 0 = beacon only, array_id 1 = beacon + hold state,
+ * array_id 2 = layout 1 + the controller's estimate, each a superset):
  *   0 dx_px  1 dy_px  2 angle_x  3 angle_y  4 valid  5 spot_id  6 spot_score
  *   7 state  8 pred_n 9 pred_e   10 t_state 11 loss_kind 12 height
+ *   13 hold error n  14 hold error e   (vector to the hold point = beacon + lever, NED m)
+ *   15 beacon n      16 beacon e       (beacon on the ground relative to the camera, NED m)
+ *   17 yaw [rad] at this sample        (NaN when attitude is stale; lets the ground use body frame)
+ *   18 active (1 = commanding)         19 beacon_valid (1 = 13..16 carry a measurement or prediction)
+ *   20 meas n        21 meas e         (this frame's raw tilt-compensated beacon position, unfiltered, NED m)
+ *   22 meas_valid (1 = 20..21 computed from a valid report this cycle)
+ * The DEBUG_FLOAT_ARRAY payload is a fixed 58 floats, so the extra fields cost nothing on the link.
  *
  * One debug_array is used rather than several DEBUG_VECTs on purpose:
  * MavlinkStreamDebugVect does a single _debug_sub.update() per tick and
@@ -70,6 +78,7 @@
  */
 #include <uORB/topics/debug_array.h>
 #include <uORB/topics/target_hold_status.h>
+#include <uORB/topics/vehicle_attitude.h>
 
 #include "MspV2Parser.hpp"
 
@@ -137,6 +146,8 @@ private:
 	uORB::Publication<debug_array_s> _debug_array_pub{ORB_ID(debug_array)};
 	uORB::Subscription _target_hold_status_sub{ORB_ID(target_hold_status)};
 	target_hold_status_s _hold_status{};
+	uORB::Subscription _vehicle_attitude_sub{ORB_ID(vehicle_attitude)};
+	vehicle_attitude_s _attitude{};
 
 	perf_counter_t _cycle_perf{perf_alloc(PC_ELAPSED, MODULE_NAME": cycle")};
 	perf_counter_t _comms_error_perf{perf_alloc(PC_COUNT, MODULE_NAME": comms errors")};

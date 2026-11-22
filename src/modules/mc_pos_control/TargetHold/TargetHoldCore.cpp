@@ -140,12 +140,15 @@ bool TargetHoldCore::computeOffset(const Input &in, const float height_m, Vector
 	offset_ne(1) = los_ned(1) * scale;
 
 	// camera lever arm
-	const Vector3f lever_body(_g.ofs_x, _g.ofs_y, 0.f);
-	const Vector3f lever_ned = in.q.rotateVector(lever_body);
-	offset_ne(0) += lever_ned(0);
-	offset_ne(1) += lever_ned(1);
+	offset_ne += leverNed(in);
 
 	return offset_ne.isAllFinite();
+}
+
+Vector2f TargetHoldCore::leverNed(const Input &in) const
+{
+	const Vector3f lever_ned = in.q.rotateVector(Vector3f(_g.ofs_x, _g.ofs_y, 0.f));
+	return Vector2f(lever_ned(0), lever_ned(1));
 }
 
 float TargetHoldCore::heightScaleRaw(const float height_m) const
@@ -261,6 +264,13 @@ Output TargetHoldCore::update(const Input &in)
 	Vector2f offset_meas{};
 	const bool offset_ok = target_valid && in.have_attitude && height_ok && computeOffset(in, height_est, offset_meas);
 
+	// the unfiltered measurement of this frame: where the beacon is on the ground right now
+	out.meas_valid = offset_ok;
+
+	if (offset_ok) {
+		out.meas = offset_meas - leverNed(in);
+	}
+
 	// geometric pre-warning: spot near the frame edge
 	if (offset_ok && !suspect_frame && in.report.frame_width > 0 && in.report.frame_height > 0) {
 		const float nx = fabsf(in.report.dx_px) / (0.5f * (float)in.report.frame_width);
@@ -354,6 +364,8 @@ Output TargetHoldCore::update(const Input &in)
 	// keep logging a beacon seen outside the capture radius
 	if (offset_ok && (_state == State::IDLE || _state == State::LOST)) {
 		out.offset = offset_meas;
+		out.beacon = offset_meas - leverNed(in);
+		out.beacon_valid = true;
 	}
 
 	const bool recovering = (_state == State::COAST || _state == State::PREDICT || _state == State::SEEK);
@@ -433,6 +445,9 @@ Output TargetHoldCore::update(const Input &in)
 	}
 
 	out.offset = offset_ctrl;
+	// the same vector without the lever: where the beacon is (seen, or dead-reckoned in recovery)
+	out.beacon = offset_ctrl - leverNed(in);
+	out.beacon_valid = true;
 
 	const float vmax = math::max(_g.vmax * hs, 0.05f);
 	Vector2f vel_cmd = offset_ctrl * (_g.p * hs) + _integral + derivative_f * (_g.d * hs);

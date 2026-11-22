@@ -6,8 +6,14 @@ bool active             # controller currently commanding velocity setpoints
 bool target_valid       # fresh valid ir_camera_report with finite angles
 float32 height          # height above ground used for projection [m]
 
-float32 offset_n        # tilt-compensated beacon offset from vehicle, NED north [m]
-float32 offset_e        # tilt-compensated beacon offset from vehicle, NED east [m]
+float32 offset_n        # tilt-compensated hold error: vector to the hold point (beacon + lever arm), NED north [m]
+float32 offset_e        # tilt-compensated hold error, NED east [m]
+float32 beacon_n        # beacon on the ground relative to the camera, lever arm removed, NED north [m] (seen in TRACK, dead-reckoned in recovery)
+float32 beacon_e        # beacon on the ground relative to the camera, NED east [m]
+bool beacon_valid       # beacon_n/e and offset_n/e carry a measurement or a prediction this cycle
+float32 meas_n          # this frame's raw tilt-compensated beacon position, lever removed, NED north [m] (unfiltered, never predicted)
+float32 meas_e          # this frame's raw tilt-compensated beacon position, NED east [m]
+bool meas_valid         # meas_n/e computed from a valid report with attitude and height this cycle
 
 float32 vel_cmd_n       # commanded velocity setpoint, NED north [m/s]
 float32 vel_cmd_e       # commanded velocity setpoint, NED east [m/s]

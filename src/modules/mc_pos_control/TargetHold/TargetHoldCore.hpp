@@ -132,6 +132,10 @@ struct Output {
 	bool height_estimated{false};
 	float height_scale{1.f};
 	matrix::Vector2f offset{};       // TRACK: filtered measured offset; recovery: predicted offset
+	matrix::Vector2f beacon{};       // offset with the camera lever arm removed: the beacon on the ground relative to the camera, NED
+	bool beacon_valid{false};        // beacon/offset carry a measurement (TRACK, IDLE/LOST sighting) or a prediction (recovery)
+	matrix::Vector2f meas{};         // this frame's raw tilt-compensated measurement, lever removed (no filter, no prediction), NED
+	bool meas_valid{false};          // meas computed from a valid report with attitude and height this cycle
 	matrix::Vector2f pred{};         // predicted offset (recovery states), else zero
 	float pred_sigma{0.f};           // m, 1 sigma of pred
 	matrix::Vector2f innov{};        // measured - predicted at last reacquire
@@ -153,6 +157,7 @@ public:
 	void reset();
 	State state() const { return _state; }
 	float velCap(float h, float hs) const;
+	matrix::Vector2f leverNed(const Input &in) const;  // DF_TGT_OFS_FWD/SIDE rotated into NED by the current attitude
 	float accCap(float h) const;
 
 	static constexpr float TAN_HALF_FOV_Y = 0.4515f;   // tan(24.3 deg), narrow image axis
