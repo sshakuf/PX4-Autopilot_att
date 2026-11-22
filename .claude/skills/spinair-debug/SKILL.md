@@ -25,12 +25,14 @@ Three sources. Always say which one you used.
 ls -lt ~/Documents/QGroundControl\ Daily/Logs/*.ulg /Users/sshakuf/Development/SpinAir/PX4-Autopilot_att/TestScripts/webui/downloads/*.ulg /Users/sshakuf/Development/SpinAir/DroneSpinAirCam/logs/mav.tlog | head -3
 ```
 
-If `mav.tlog` is newest, the last flight's ulog has not been downloaded: analyse the tlog (section 3) or download it first.
+If `mav.tlog` is newest, the last flight's ulog has not been downloaded. When the vehicle is
+powered (sys 1 HEARTBEAT on udp 14550), download it first and analyse the ulog; fall back to the
+tlog (section 3) only if the vehicle is off or the card no longer has the file.
 
-Onboard ulogs are announced in STATUSTEXT as `/fs/microsd/log/sessNNN/logNNN.ulg`. Download via the
-webui (`TestScripts/webui/run.sh`, HTTP :8080): `GET /api/logs`, `POST /api/logs/refresh`,
-`POST /api/logs/download`, `GET /api/downloads`. Handlers are `api_logs*` in `TestScripts/webui/server.py`.
-Do not search elsewhere for logs.
+**REQUIRED SUB-SKILL:** use spinair-log-download for the download (endpoint choice, the windowed
+downloader for the thin radio link, where to save, and the truncated-format repair). Onboard ulogs
+are announced in STATUSTEXT as `/fs/microsd/log/sessNNN/logNNN.ulg`; compare those with the
+vehicle's log list before calling a local file "the latest". Do not search elsewhere for logs.
 
 ## 2. ulog analysis (pyulog)
 
@@ -135,7 +137,9 @@ Driver counters (camera silent vs. no beacon): nsh `ir_cam status` via SERIAL_CO
 
 ## 5. Investigation checklist
 
-1. Find the latest evidence by mtime across all three sources (section 1). State which file and why.
+1. Find the latest evidence by mtime across all three sources (section 1). If the vehicle is on and
+   the newest evidence is the tlog, download the onboard ulog first (spinair-log-download). State
+   which file and why.
 2. List `changed_parameters` (ulog) or PARAM_SET/PARAM_VALUE (tlog, INT32 decode) for the flight.
 3. Find armed windows and the enable/disable times of every `DF_*` flag inside them.
 4. Build the 0.5 s timeline table (section 3) across the window of interest.
