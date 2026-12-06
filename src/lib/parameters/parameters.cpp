@@ -66,6 +66,8 @@ using namespace time_literals;
 
 #include "uORB/uORB.h"
 #include "uORB/topics/parameter_update.h"
+#include <uORB/topics/payload_lock_command.h>
+#include <uORB/Publication.hpp>
 #include <uORB/Subscription.hpp>
 
 #include "ExhaustiveLayer.h"
@@ -476,6 +478,18 @@ param_set_internal(param_t param, const void *val, bool mark_saved, bool notify_
 	 */
 	if ((result == PX4_OK) && param_changed && notify_changes) {
 		param_notify_changes();
+	}
+
+	// DF_PAYLOAD_LOCK is a command: every set (MAVLink, shell, ...) reaches the ir_cam
+	// driver, also when the value is unchanged and parameter_update does not fire.
+	// Not when loading the stored parameters (mark_saved).
+	if ((result == PX4_OK) && !mark_saved && param_type(param) == PARAM_TYPE_INT32
+	    && strcmp(param_name(param), "DF_PAYLOAD_LOCK") == 0) {
+		payload_lock_command_s cmd{};
+		cmd.lock = (new_value.i != 0);
+		cmd.timestamp = hrt_absolute_time();
+		uORB::Publication<payload_lock_command_s> payload_lock_command_pub{ORB_ID(payload_lock_command)};
+		payload_lock_command_pub.publish(cmd);
 	}
 
 	return result;

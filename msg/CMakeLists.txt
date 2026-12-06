@@ -162,6 +162,7 @@ set(msg_files
 	ParameterSetValueRequest.msg
 	ParameterSetValueResponse.msg
 	ParameterUpdate.msg
+	PayloadLockCommand.msg
 	Ping.msg
 	PosControlHealth.msg
 	PositionControllerLandingStatus.msg

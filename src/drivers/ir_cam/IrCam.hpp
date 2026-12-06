@@ -39,6 +39,9 @@
  * spot of every SpotsReport (function 298), converts the pixel position
  * to a center-relative offset and a body-frame bearing angle, and
  * publishes ir_camera_report.
+ *
+ * The only thing transmitted to the camera is the payload lock opcode
+ * (payload_lock_command, see DF_PAYLOAD_LOCK).
  */
 
 #pragma once
@@ -52,6 +55,7 @@
 #include <uORB/Subscription.hpp>
 #include <uORB/topics/ir_camera_report.h>
 #include <uORB/topics/parameter_update.h>
+#include <uORB/topics/payload_lock_command.h>
 
 /**
  * Ground-station mirror of ir_camera_report (+ target_hold_status) as
@@ -96,6 +100,9 @@ public:
 	/** feed one byte through the parser (also used by the selftest) */
 	void feedByte(uint8_t byte);
 
+	/** transmit the payload lock (true) or open (false) opcode to the camera */
+	bool sendPayloadLock(bool lock);
+
 	static constexpr uint16_t FRAME_WIDTH = 1236;
 	static constexpr uint16_t FRAME_HEIGHT = 960;
 
@@ -128,6 +135,12 @@ private:
 	hrt_abstime _last_valid_spot_time{0};
 	hrt_abstime _last_publish_time{0};
 
+	uORB::Subscription _payload_lock_command_sub{ORB_ID(payload_lock_command)};
+	int8_t _lock_pending{-1};         // command waiting for the port: -1 none, 0 open, 1 lock
+	int8_t _lock_last{-1};            // last command transmitted: -1 none, 0 open, 1 lock
+	uint32_t _lock_commands_sent{0};
+	uint32_t _lock_send_errors{0};
+
 	uint32_t _spots_received{0};
 	uint32_t _bytes_received{0};
 
@@ -159,6 +172,9 @@ private:
 		(ParamFloat<px4::params::DF_IRC_CX>) _param_df_irc_cx,
 		(ParamFloat<px4::params::DF_IRC_CY>) _param_df_irc_cy,
 		(ParamFloat<px4::params::DF_IRC_K1>) _param_df_irc_k1,
-		(ParamInt<px4::params::DF_IRC_DBG_EN>) _param_df_irc_dbg_en
+		(ParamInt<px4::params::DF_IRC_DBG_EN>) _param_df_irc_dbg_en,
+		// not read here (the command arrives as payload_lock_command); declared so
+		// the parameter is marked used and shows up in the ground station list
+		(ParamInt<px4::params::DF_PAYLOAD_LOCK>) _param_df_payload_lock
 	)
 };

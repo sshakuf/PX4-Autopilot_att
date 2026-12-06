@@ -132,3 +132,19 @@ PARAM_DEFINE_FLOAT(DF_IRC_K1, -0.2845f);
  * @group Sensors
  */
 PARAM_DEFINE_INT32(DF_IRC_DBG_EN, 1);
+
+/**
+ * Payload lock command
+ *
+ * 1 = lock, 0 = open. Every set of this parameter (MAVLink or shell) makes
+ * the ir_cam driver transmit the matching opcode to the camera, also when the
+ * value is the same as before. It holds the last commanded state, not the
+ * measured one: the camera gives no feedback. Nothing is sent at boot.
+ *
+ * @value 0 Open
+ * @value 1 Lock
+ * @min 0
+ * @max 1
+ * @group Sensors
+ */
+PARAM_DEFINE_INT32(DF_PAYLOAD_LOCK, 0);

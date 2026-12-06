@@ -73,7 +73,7 @@ int IrCam::init()
 
 int IrCam::openPort()
 {
-	_fd = ::open(_port, O_RDONLY | O_NOCTTY | O_NONBLOCK);
+	_fd = ::open(_port, O_RDWR | O_NOCTTY | O_NONBLOCK);
 
 	if (_fd < 0) {
 		return -1;
@@ -128,6 +128,31 @@ int IrCam::openPort()
 
 	PX4_INFO("opened %s @ %u", _port, _baudrate);
 	return PX4_OK;
+}
+
+bool IrCam::sendPayloadLock(bool lock)
+{
+	if (_fd < 0) {
+		return false;
+	}
+
+	// raw 8 byte opcodes, not MSP framed
+	static const uint8_t OPCODE_OPEN[8] {0x20, 0xD8, 0x0A, 0xB5, 0x74, 0x42, 0x20, 0x16};
+	static const uint8_t OPCODE_LOCK[8] {0xC4, 0x0D, 0x41, 0x1D, 0x50, 0x02, 0xAC, 0x09};
+
+	const uint8_t *opcode = lock ? OPCODE_LOCK : OPCODE_OPEN;
+	const ssize_t written = ::write(_fd, opcode, sizeof(OPCODE_LOCK));
+
+	if (written != (ssize_t)sizeof(OPCODE_LOCK)) {
+		_lock_send_errors++;
+		PX4_ERR("payload %s: wrote %d of %u bytes", lock ? "lock" : "open", (int)written, (unsigned)sizeof(OPCODE_LOCK));
+		return false;
+	}
+
+	_lock_last = lock ? 1 : 0;
+	_lock_commands_sent++;
+	PX4_INFO("payload %s sent", lock ? "lock" : "open");
+	return true;
 }
 
 void IrCam::feedByte(uint8_t byte)
@@ -386,6 +411,19 @@ void IrCam::Run()
 		updateParams();
 	}
 
+	// every command is transmitted, newest last; one that arrives before the
+	// port is open waits for it
+	payload_lock_command_s lock_cmd;
+
+	while (_payload_lock_command_sub.update(&lock_cmd)) {
+		if (!sendPayloadLock(lock_cmd.lock)) {
+			_lock_pending = lock_cmd.lock ? 1 : 0;
+
+		} else {
+			_lock_pending = -1;
+		}
+	}
+
 	if (_fd < 0) {
 		if (openPort() != PX4_OK) {
 			// port not available yet; retry on next cycles
@@ -393,6 +431,10 @@ void IrCam::Run()
 			perf_end(_cycle_perf);
 			return;
 		}
+	}
+
+	if (_lock_pending >= 0 && sendPayloadLock(_lock_pending == 1)) {
+		_lock_pending = -1;
 	}
 
 	// drain everything available this cycle
@@ -438,6 +480,11 @@ void IrCam::print_info()
 		 (unsigned long)_logger_frames,
 		 (unsigned long)_other_frames,
 		 _last_other_function);
+
+	PX4_INFO("payload lock: last sent %s, commands sent: %lu, send errors: %lu%s",
+		 _lock_last < 0 ? "none" : (_lock_last ? "lock" : "open"),
+		 (unsigned long)_lock_commands_sent, (unsigned long)_lock_send_errors,
+		 _lock_pending >= 0 ? ", one pending" : "");
 
 	const hrt_abstime now = hrt_absolute_time();
 

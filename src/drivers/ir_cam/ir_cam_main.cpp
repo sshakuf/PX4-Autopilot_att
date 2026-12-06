@@ -151,7 +151,9 @@ tracker). Parses the MSP V2 telemetry stream (SpotsReport, function 298) and
 publishes ir_camera_report with the target pixel offset from frame center and,
 when DF_IRC_FOVX/DF_IRC_FOVY are configured, the body-frame bearing angles.
 
-Receive-only: nothing is ever transmitted to the camera.
+The only thing transmitted to the camera is the payload lock opcode: on every
+set of DF_PAYLOAD_LOCK (1 = lock, 0 = open), or with the lock / open commands
+below.
 
 The serial port is configured with the DF_IRC_CFG parameter; set the port's
 SER_xxx_BAUD to 921600 (the camera's fixed rate).
@@ -163,6 +165,8 @@ SER_xxx_BAUD to 921600 (the camera's fixed rate).
 	PRINT_MODULE_USAGE_PARAM_INT('b', 921600, 57600, 921600, "Baudrate", true);
 	PRINT_MODULE_USAGE_COMMAND_DESCR("selftest", "Run the parser against the known-good spec test vectors");
 	PRINT_MODULE_USAGE_COMMAND_DESCR("status", "Driver status and link statistics");
+	PRINT_MODULE_USAGE_COMMAND_DESCR("lock", "Send the payload lock opcode to the camera");
+	PRINT_MODULE_USAGE_COMMAND_DESCR("open", "Send the payload open opcode to the camera");
 	PRINT_MODULE_USAGE_COMMAND_DESCR("stop", "Stop the driver");
 
 	return PX4_ERROR;
@@ -237,6 +241,16 @@ extern "C" __EXPORT int ir_cam_main(int argc, char *argv[])
 		}
 
 		g_dev->print_info();
+		return PX4_OK;
+	}
+
+	if (!strcmp(argv[1], "lock") || !strcmp(argv[1], "open")) {
+		// through the topic, so the write happens on the driver's work queue
+		payload_lock_command_s cmd{};
+		cmd.lock = !strcmp(argv[1], "lock");
+		cmd.timestamp = hrt_absolute_time();
+		uORB::Publication<payload_lock_command_s> pub{ORB_ID(payload_lock_command)};
+		pub.publish(cmd);
 		return PX4_OK;
 	}
 
