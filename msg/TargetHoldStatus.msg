@@ -14,6 +14,8 @@ bool beacon_valid       # beacon_n/e and offset_n/e carry a measurement or a pre
 float32 meas_n          # this frame's raw tilt-compensated beacon position, lever removed, NED north [m] (unfiltered, never predicted)
 float32 meas_e          # this frame's raw tilt-compensated beacon position, NED east [m]
 bool meas_valid         # meas_n/e computed from a valid report with attitude and height this cycle
+float32 ofs_fwd         # hold offset in use, body forward [m]: DF_TGT_OFS_FWD, or DF_BKN_OFS_* turned by (DF_BKN_TGT_HEAD - heading) when DF_BKN_HEAD_EN
+float32 ofs_side        # hold offset in use, body right [m]
 
 float32 vel_cmd_n       # commanded velocity setpoint, NED north [m/s]
 float32 vel_cmd_e       # commanded velocity setpoint, NED east [m/s]

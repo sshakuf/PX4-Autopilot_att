@@ -47,6 +47,10 @@ void TargetHold::loadGains()
 	g.max_r = _param_df_tgt_max_r.get();
 	g.ofs_x = _param_df_tgt_ofs_fwd.get();
 	g.ofs_y = _param_df_tgt_ofs_side.get();
+	g.bkn_head_en = _param_df_bkn_head_en.get() != 0;
+	g.bkn_head = math::radians(_param_df_bkn_tgt_head.get());
+	g.bkn_ofs_fwd = _param_df_bkn_ofs_fwd.get();
+	g.bkn_ofs_side = _param_df_bkn_ofs_side.get();
 	g.min_scr = _param_df_tgt_min_scr.get();
 	g.h_ref = _param_df_tgt_h_ref.get();
 	g.h_k = _param_df_tgt_h_k.get();
@@ -135,6 +139,8 @@ void TargetHold::publishStatus(const Output &out)
 	status.meas_n = out.meas(0);
 	status.meas_e = out.meas(1);
 	status.meas_valid = out.meas_valid;
+	status.ofs_fwd = out.ofs_body(0);
+	status.ofs_side = out.ofs_body(1);
 	status.vel_cmd_n = out.vel_sp(0);
 	status.vel_cmd_e = out.vel_sp(1);
 	status.integral_n = out.integral(0);

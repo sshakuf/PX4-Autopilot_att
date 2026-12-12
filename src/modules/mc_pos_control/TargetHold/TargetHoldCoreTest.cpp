@@ -775,3 +775,74 @@ TEST(TargetHoldCore, AntiWindupStopsAtTheActiveCapNotVmax)
 	EXPECT_LT(out.integral.norm(), 0.12f) << "I=" << out.integral.norm();
 	EXPECT_LE(out.vel_sp.norm(), 0.15f + 1e-3f);
 }
+
+// DF_BKN_HEAD_EN: beacon straight below the camera, so the hold error is the offset alone.
+static Output beaconBelow(Sim &s, const float vehicle_yaw_deg)
+{
+	s.in.q = Quatf(Eulerf(0.f, 0.f, math::radians(vehicle_yaw_deg)));
+	s.setGains();
+	s.beacon(0.f, 0.f);
+	return s.step();
+}
+
+TEST(TargetHoldCore, BeaconHeadingDisabledUsesTheVehicleFixedOffset)
+{
+	Sim s;
+	s.g.ofs_x = 0.20f;
+	s.g.bkn_ofs_fwd = 0.30f;   // ignored while disabled
+	s.g.bkn_head = math::radians(90.f);
+	const Output out = beaconBelow(s, 90.f);   // vehicle facing east: body forward = east
+	EXPECT_NEAR(out.offset(0), 0.f, 0.005f);
+	EXPECT_NEAR(out.offset(1), 0.20f, 0.005f);
+	EXPECT_NEAR(out.ofs_body(0), 0.20f, 1e-4f);
+	EXPECT_NEAR(out.ofs_body(1), 0.f, 1e-4f);
+}
+
+TEST(TargetHoldCore, BeaconHeadingEqualToVehicleHeadingMatchesTheVehicleFixedOffset)
+{
+	Sim s;
+	s.g.bkn_head_en = true;
+	s.g.ofs_x = 0.50f;         // not used while enabled
+	s.g.bkn_ofs_fwd = 0.30f;
+	s.g.bkn_ofs_side = 0.10f;
+	s.g.bkn_head = math::radians(90.f);
+	const Output out = beaconBelow(s, 90.f);
+	EXPECT_NEAR(out.offset(0), -0.10f, 0.005f);
+	EXPECT_NEAR(out.offset(1), 0.30f, 0.005f);
+	EXPECT_NEAR(out.ofs_body(0), 0.30f, 1e-4f);
+	EXPECT_NEAR(out.ofs_body(1), 0.10f, 1e-4f);
+	// beacon telemetry still has the offset removed
+	EXPECT_NEAR(out.beacon.norm(), 0.f, 0.005f);
+}
+
+TEST(TargetHoldCore, BeaconHeadingKeepsTheGroundPointWhenTheVehicleTurns)
+{
+	// box facing east, landing point 0.30 m along it: always 0.30 m east of the beacon
+	const float yaws[] = {0.f, 90.f, 180.f, -45.f};
+	// the same offset seen from the vehicle: forward, right
+	const float fwd[] = {0.f, 0.30f, 0.f, -0.2121f};
+	const float side[] = {0.30f, 0.f, -0.30f, 0.2121f};
+
+	for (int k = 0; k < 4; k++) {
+		Sim s;
+		s.g.bkn_head_en = true;
+		s.g.bkn_ofs_fwd = 0.30f;
+		s.g.bkn_head = math::radians(90.f);
+		const Output out = beaconBelow(s, yaws[k]);
+		EXPECT_NEAR(out.offset(0), 0.f, 0.005f) << "yaw " << yaws[k];
+		EXPECT_NEAR(out.offset(1), 0.30f, 0.005f) << "yaw " << yaws[k];
+		EXPECT_NEAR(out.ofs_body(0), fwd[k], 1e-3f) << "yaw " << yaws[k];
+		EXPECT_NEAR(out.ofs_body(1), side[k], 1e-3f) << "yaw " << yaws[k];
+	}
+}
+
+TEST(TargetHoldCore, BeaconHeadingOffsetIgnoresVehicleTilt)
+{
+	Sim s;
+	s.g.bkn_head_en = true;
+	s.g.bkn_ofs_fwd = 0.30f;
+	s.setGains();
+	s.in.q = Quatf(Eulerf(0.f, math::radians(15.f), 0.f));
+	EXPECT_NEAR(s.core.leverNed(s.in)(0), 0.30f, 1e-5f);
+	EXPECT_NEAR(s.core.leverNed(s.in)(1), 0.f, 1e-5f);
+}

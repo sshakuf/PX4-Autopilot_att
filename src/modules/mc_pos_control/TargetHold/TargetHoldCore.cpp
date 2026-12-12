@@ -145,8 +145,31 @@ bool TargetHoldCore::computeOffset(const Input &in, const float height_m, Vector
 	return offset_ne.isAllFinite();
 }
 
+// v turned clockwise (north toward east) by yaw
+static Vector2f rotateYaw(const Vector2f &v, const float yaw)
+{
+	const float c = cosf(yaw);
+	const float s = sinf(yaw);
+	return Vector2f(c * v(0) - s * v(1), s * v(0) + c * v(1));
+}
+
+Vector2f TargetHoldCore::offsetBody(const Input &in) const
+{
+	if (_g.bkn_head_en) {
+		// box-fixed offset seen from the vehicle: turned by the heading difference
+		return rotateYaw(Vector2f(_g.bkn_ofs_fwd, _g.bkn_ofs_side), _g.bkn_head - matrix::Eulerf(in.q).psi());
+	}
+
+	return Vector2f(_g.ofs_x, _g.ofs_y);
+}
+
 Vector2f TargetHoldCore::leverNed(const Input &in) const
 {
+	if (_g.bkn_head_en) {
+		// the box lies flat on the ground: heading only, independent of the vehicle attitude
+		return rotateYaw(Vector2f(_g.bkn_ofs_fwd, _g.bkn_ofs_side), _g.bkn_head);
+	}
+
 	const Vector3f lever_ned = in.q.rotateVector(Vector3f(_g.ofs_x, _g.ofs_y, 0.f));
 	return Vector2f(lever_ned(0), lever_ned(1));
 }
@@ -266,6 +289,7 @@ Output TargetHoldCore::update(const Input &in)
 
 	// the unfiltered measurement of this frame: where the beacon is on the ground right now
 	out.meas_valid = offset_ok;
+	out.ofs_body = offsetBody(in);
 
 	if (offset_ok) {
 		out.meas = offset_meas - leverNed(in);

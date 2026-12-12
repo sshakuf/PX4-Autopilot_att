@@ -68,6 +68,10 @@ struct Gains {
 	float max_r{3.f};       // m, capture radius
 	float ofs_x{0.f};       // m, camera lever arm body X
 	float ofs_y{0.f};       // m, camera lever arm body Y
+	bool bkn_head_en{false};  // DF_BKN_HEAD_EN: use bkn_ofs_* turned by bkn_head instead of ofs_x/y
+	float bkn_head{0.f};      // rad, heading of the beacon box forward axis
+	float bkn_ofs_fwd{0.f};   // m, beacon -> landing point along the box forward axis
+	float bkn_ofs_side{0.f};  // m, beacon -> landing point to the right of the box forward axis
 	int32_t min_scr{60};    // score to enter tracking
 	int32_t scr_lo{40};     // score below which (2 frames) the beacon is lost
 	float h_ref{0.5f};      // m, agility scale reference height
@@ -136,6 +140,7 @@ struct Output {
 	bool beacon_valid{false};        // beacon/offset carry a measurement (TRACK, IDLE/LOST sighting) or a prediction (recovery)
 	matrix::Vector2f meas{};         // this frame's raw tilt-compensated measurement, lever removed (no filter, no prediction), NED
 	bool meas_valid{false};          // meas computed from a valid report with attitude and height this cycle
+	matrix::Vector2f ofs_body{};     // hold offset in use, body forward/right: DF_TGT_OFS_*, or DF_BKN_OFS_* turned by (box heading - vehicle heading)
 	matrix::Vector2f pred{};         // predicted offset (recovery states), else zero
 	float pred_sigma{0.f};           // m, 1 sigma of pred
 	matrix::Vector2f innov{};        // measured - predicted at last reacquire
@@ -157,7 +162,8 @@ public:
 	void reset();
 	State state() const { return _state; }
 	float velCap(float h, float hs) const;
-	matrix::Vector2f leverNed(const Input &in) const;  // DF_TGT_OFS_FWD/SIDE rotated into NED by the current attitude
+	matrix::Vector2f leverNed(const Input &in) const;  // hold offset in NED: DF_TGT_OFS_* by the current attitude, or DF_BKN_OFS_* by the box heading
+	matrix::Vector2f offsetBody(const Input &in) const;  // the same offset as body forward/right
 	float accCap(float h) const;
 
 	static constexpr float TAN_HALF_FOV_Y = 0.4515f;   // tan(24.3 deg), narrow image axis

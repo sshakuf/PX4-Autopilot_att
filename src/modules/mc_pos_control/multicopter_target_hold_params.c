@@ -163,6 +163,65 @@ PARAM_DEFINE_FLOAT(DF_TGT_OFS_FWD, 0.0f);
 PARAM_DEFINE_FLOAT(DF_TGT_OFS_SIDE, 0.0f);
 
 /**
+ * Beacon box heading: rotate the hold offset with the box
+ *
+ * 0: the hold offset is DF_TGT_OFS_FWD/SIDE, fixed to the vehicle (it turns
+ * with the vehicle heading).
+ * 1: DF_TGT_OFS_FWD/SIDE are not used. The hold offset is DF_BKN_OFS_FWD/SIDE,
+ * fixed to the beacon box and rotated by the difference between
+ * DF_BKN_TGT_HEAD and the vehicle heading, so the vehicle stops over the same
+ * spot on the box whatever its own heading is. The offset actually used is
+ * logged in target_hold_status.ofs_fwd/ofs_side.
+ *
+ * @boolean
+ * @group Multicopter Position Control
+ */
+PARAM_DEFINE_INT32(DF_BKN_HEAD_EN, 0);
+
+/**
+ * Beacon box heading
+ *
+ * Heading of the beacon box forward axis, same reference as the vehicle
+ * heading (and DF_YAW_HOLD). Used when DF_BKN_HEAD_EN is 1.
+ *
+ * @unit deg
+ * @min -180
+ * @max 360
+ * @decimal 1
+ * @group Multicopter Position Control
+ */
+PARAM_DEFINE_FLOAT(DF_BKN_TGT_HEAD, 0.0f);
+
+/**
+ * Landing point offset from the beacon, box forward
+ *
+ * Distance from the beacon to the point the vehicle should sit above, along
+ * the box forward axis (DF_BKN_TGT_HEAD). Same sign as DF_TGT_OFS_FWD when the
+ * vehicle heading equals the box heading. Used when DF_BKN_HEAD_EN is 1.
+ *
+ * @unit m
+ * @min -1.0
+ * @max 1.0
+ * @decimal 2
+ * @group Multicopter Position Control
+ */
+PARAM_DEFINE_FLOAT(DF_BKN_OFS_FWD, 0.0f);
+
+/**
+ * Landing point offset from the beacon, box sideways
+ *
+ * Distance from the beacon to the point the vehicle should sit above, to the
+ * right of the box forward axis. Used when DF_BKN_HEAD_EN is 1.
+ *
+ * @unit m
+ * @min -1.0
+ * @max 1.0
+ * @decimal 2
+ * @group Multicopter Position Control
+ */
+PARAM_DEFINE_FLOAT(DF_BKN_OFS_SIDE, 0.0f);
+
+/**
  * Target hold: minimum beacon spot score
  *
  * ir_camera_report.spot_score below this is treated as no target. Good
